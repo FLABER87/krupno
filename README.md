@@ -20,7 +20,7 @@
 - Large images are processed in tiles that fit in video memory, without visible seams.
 - Keeps transparency, EXIF rotation and color profiles. Reads PNG, JPEG, TIFF, BMP, GIF, WebP and HEIC; writes PNG, JPEG, TIFF and BMP.
 - Upscales animated GIF and WebP frame by frame into an animation of the same format, with the same timing.
-- Works offline: apart from an update check you can turn off, it sends nothing over the network.
+- Works offline: apart from an update check you can turn off, it sends nothing over the network. What it keeps on your computer, and for how long, is in the [privacy policy](PRIVACY.md).
 - The window speaks 16 languages.
 - Needs Windows 10 1903 or later, x64.
 
