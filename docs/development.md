@@ -14,7 +14,7 @@ docs/              these notes
 ```
 
 Krupno is built on .NET 10, WPF and Windows ML (ONNX Runtime with DirectML).
-The app's only third-party dependency is `Microsoft.Windows.AI.MachineLearning` (Windows ML: ONNX Runtime 1.27 with its .NET API, DirectML and the catalog of vendor execution providers). It replaced `Microsoft.ML.OnnxRuntime.DirectML`, which stopped at 1.24.4. Windows ML needs a Windows SDK version in the target framework (`net10.0-windows10.0.19041.0`), which brings the C#/WinRT projection (`Microsoft.Windows.SDK.NET.dll`, about 25 MB).
+The app's only third-party dependency is `Microsoft.Windows.AI.MachineLearning` (Windows ML: ONNX Runtime 1.30 with its .NET API, DirectML and the catalog of vendor execution providers). It replaced `Microsoft.ML.OnnxRuntime.DirectML`, which stopped at 1.24.4. Windows ML needs a Windows SDK version in the target framework (`net10.0-windows10.0.19041.0`), which brings the C#/WinRT projection (`Microsoft.Windows.SDK.NET.dll`, about 25 MB).
 Images are read and written with WIC (built into Windows), the UI is WPF, and GPUs are enumerated directly through DXGI.
 
 ## Building
