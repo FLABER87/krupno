@@ -1,5 +1,5 @@
 {
-    "version": "0.2.6",
+    "version": "0.2.7",
     "description": "AI image upscaler: enlarges photos and other images ×2, ×4 or to any size with neural networks, in a window or from the command line.",
     "homepage": "https://github.com/FLABER87/krupno",
     "license": "MIT",
@@ -11,11 +11,11 @@
     "architecture": {
         "64bit": {
             "url": [
-                "https://github.com/FLABER87/krupno/releases/download/v0.2.6/Krupno-0.2.6-win-x64.zip",
+                "https://github.com/FLABER87/krupno/releases/download/v0.2.7/Krupno-0.2.7-win-x64.zip",
                 "https://github.com/FLABER87/krupno/releases/download/models-v4/4xBHI_realplksr_dysample_real.onnx"
             ],
             "hash": [
-                "206e6d7bf655f3c75e3bb41f3b80763e5e6745f29eace233323e5939aed910b2",
+                "5e351607c5c8e007e43cbe0ffee8ad70fd65e4caaa4fe24a27b5f7fe34ce0725",
                 "4c5a800d7c8afbbb533724185a0f9784ca79e8813d6d6cd190ff5092c297a697"
             ],
             "extract_dir": "Krupno"
