@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -9,17 +10,21 @@ namespace Krupno.Core.Imaging;
 /// through the curve of sRGB, whatever the file says about them, and gives the result as linear floating-point numbers without a
 /// color profile. WIC's conversion to 8 bits undoes the curve, which is right for sRGB and leaves three things to do here:
 /// the values of other colors need a profile, a grayscale image doesn't go through the curve at all, and the colors of an image
-/// with transparency are called premultiplied when they aren't. With 8 bits per channel the codec gets all of this right.
+/// with transparency are called premultiplied when they aren't. Linear values are given as they are. With 8 bits per channel the
+/// codec gets all of this right.
 /// </summary>
 internal static class JpegXlColors
 {
     /// <summary>Whether the pixels are what their format says, so that WIC converts them right.</summary>
     public static bool IsLinearSrgb(PixelFormat format, JpegXlHeader header) =>
-        !HighDynamicRange.IsGrayHalf(format) && !IsMislabeledAlpha(format, header) && GetColors(header) is null;
+        !HighDynamicRange.IsGray(format) && !IsMislabeledAlpha(format, header) && GetColors(header) is null;
 
-    /// <summary>Whether the format says that the colors are multiplied by the alpha, but the file doesn't.</summary>
+    /// <summary>
+    /// Whether the format says that the linear colors are multiplied by the alpha, but they aren't: not at all, or it was done to
+    /// the stored values, before the curve.
+    /// </summary>
     public static bool IsMislabeledAlpha(PixelFormat format, JpegXlHeader header) =>
-        HighDynamicRange.IsPremultiplied(format) && !header.HasPremultipliedAlpha;
+        HighDynamicRange.IsPremultiplied(format) && !(header.HasPremultipliedAlpha && header.Transfer == JpegXlHeader.TransferLinear);
 
     /// <summary>
     /// The profile for the pixels after WIC's conversion, or null if they are sRGB or nothing is known about them: an ICC
@@ -32,7 +37,7 @@ internal static class JpegXlColors
 
     private static (string Name, RgbPrimaries Primaries, Chromaticity White, double[] Curve)? GetColors(JpegXlHeader header)
     {
-        // Linear values arrive as they are, and WIC's conversion encodes them.
+        // WIC's conversion encodes linear values.
         var curve = header.Transfer == JpegXlHeader.TransferLinear ? IccProfile.SrgbCurve : GetCurve(header);
         RgbPrimaries? primaries = header.Primaries switch
         {
@@ -80,23 +85,40 @@ internal static class JpegXlColors
 
         int width = frame.PixelWidth, height = frame.PixelHeight;
         var pixels = new ushort[width * height];
-        frame.CopyPixels(pixels, width * sizeof(ushort), 0);
-        for (int i = 0; i < pixels.Length; i++)
+        var values = new FormatConvertedBitmap(frame, PixelFormats.Gray32Float, null, 0);
+        var row = new float[width];
+        for (int y = 0; y < height; y++)
         {
-            ushort value = ToUInt16((double)BitConverter.UInt16BitsToHalf(pixels[i]));
-            pixels[i] = toSrgb is null ? value : toSrgb[value];
+            values.CopyPixels(new Int32Rect(0, y, width, 1), row, width * sizeof(float), 0);
+            for (int x = 0; x < width; x++)
+            {
+                ushort value = ToUInt16(row[x]);
+                pixels[y * width + x] = toSrgb is null ? value : toSrgb[value];
+            }
         }
         return BitmapSource.Create(width, height, 96, 96, PixelFormats.Gray16, null, pixels, width * sizeof(ushort));
 
         static ushort ToUInt16(double value) => (ushort)(Math.Clamp(value, 0, 1) * ushort.MaxValue + 0.5);
     }
 
-    /// <summary>WIC's conversion to 8 bits without the division by the alpha.</summary>
-    public static ImageBuffer ReadStraightAlpha(BitmapSource frame)
+    /// <summary>
+    /// WIC's conversion to 8 bits without its division by the alpha. If the file holds multiplied colors, they are divided here as
+    /// stored, without the curve.
+    /// </summary>
+    public static ImageBuffer ReadWithAlpha(BitmapSource frame, JpegXlHeader header)
     {
         var image = new ImageBuffer(frame.PixelWidth, frame.PixelHeight);
         HighDynamicRange.ReadStrips(frame, PixelFormats.Prgba128Float, (strip, offset) =>
         {
+            if (header.HasPremultipliedAlpha)
+            {
+                foreach (ref var pixel in strip.AsSpan())
+                {
+                    if (pixel.W is > 0 and < 1)
+                        pixel = new Vector4(Divide(pixel.X, pixel.W), Divide(pixel.Y, pixel.W), Divide(pixel.Z, pixel.W), pixel.W);
+                }
+            }
+
             int rows = strip.Length / image.Width, stride = image.Width * 16;
             BitmapSource renamed;
             unsafe
@@ -108,5 +130,8 @@ internal static class JpegXlColors
                 .CopyPixels(new Int32Rect(0, 0, image.Width, rows), image.Pixels, image.Stride, offset * ImageBuffer.BytesPerPixel);
         });
         return image;
+
+        static float Divide(float light, float alpha) =>
+            (float)IccProfile.Decode(IccProfile.SrgbCurve, HighDynamicRange.EncodeSrgb(light) / alpha);
     }
 }

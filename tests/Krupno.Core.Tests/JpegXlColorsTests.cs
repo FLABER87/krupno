@@ -12,7 +12,8 @@ namespace Krupno.Core.Tests;
 /// SDR images from the JPEG XL codec of Windows with more than 8 bits per channel. The codec may be missing (see
 /// <see cref="JpegXlTests"/>), so the tests make what it gives, as measured with version 1.2.73 on Windows 11 25H2: the stored
 /// values through the curve of sRGB in 64bppRGBHalf without a profile, in 64bppPRGBAHalf (though not premultiplied) if there is
-/// transparency, and the bare values of a grayscale image in 16bppGrayHalf with a grayscale profile.
+/// transparency, and the bare values of a grayscale image in 16bppGrayHalf with a grayscale profile. A file with 32-bit
+/// floating-point numbers gives the same in the formats with 32 bits. Linear values don't go through the curve.
 /// </summary>
 public sealed class JpegXlColorsTests : IDisposable
 {
@@ -89,9 +90,9 @@ public sealed class JpegXlColorsTests : IDisposable
         return image;
     }
 
-    private static BitmapFrame Frame(Half[] values, int width, PixelFormat format, ColorContext? profile = null)
+    private static BitmapFrame Frame<T>(T[] values, int width, PixelFormat format, ColorContext? profile = null) where T : struct
     {
-        byte[] bytes = MemoryMarshal.AsBytes<Half>(values).ToArray();
+        byte[] bytes = MemoryMarshal.AsBytes<T>(values).ToArray();
         return BitmapFrame.Create(BitmapSource.Create(width, 1, 96, 96, format, null, bytes, bytes.Length), null, null,
             profile is null ? null : new ReadOnlyCollection<ColorContext>([profile]));
     }
@@ -108,8 +109,13 @@ public sealed class JpegXlColorsTests : IDisposable
         return Frame(values, stored.Length / 4, alpha ? PremultipliedHalf : RgbHalf, profile);
     }
 
-    private static BitmapFrame GrayLikeCodec(double[] stored, double[] curve) =>
-        Frame([.. stored.Where((_, i) => i % 4 == 1).Select(value => (Half)value)], stored.Length / 4, GrayHalf, GrayProfile(curve));
+    private static BitmapFrame GrayLikeCodec(double[] stored, double[] curve, bool half = true)
+    {
+        var values = stored.Where((_, i) => i % 4 == 1).ToArray();
+        return half
+            ? Frame(Array.ConvertAll(values, value => (Half)value), values.Length, GrayHalf, GrayProfile(curve))
+            : Frame(Array.ConvertAll(values, value => (float)value), values.Length, PixelFormats.Gray32Float, GrayProfile(curve));
+    }
 
     /// <summary>A grayscale profile: an RGB one renamed, its red curve being the curve of gray.</summary>
     private static ColorContext GrayProfile(double[] curve)
@@ -163,17 +169,19 @@ public sealed class JpegXlColorsTests : IDisposable
     }
 
     [Theory]
-    [InlineData(SrgbCurve, 0)]
-    [InlineData(Bt709Curve, 1)]
-    [InlineData(Linear, 1)]
-    public void GrayscaleIsNotEncodedTwice(uint transfer, int tolerance)
+    [InlineData(SrgbCurve, true, 0)]
+    [InlineData(Bt709Curve, true, 1)]
+    [InlineData(Linear, true, 1)]
+    [InlineData(SrgbCurve, false, 0)]
+    [InlineData(Linear, false, 1)]
+    public void GrayscaleIsNotEncodedTwice(uint transfer, bool half, int tolerance)
     {
         var reference = new ImageBuffer(256, 1);
         for (int i = 0; i < reference.Pixels.Length; i++)
             reference.Pixels[i] = i % 4 == 3 ? (byte)255 : (byte)(i / 4);
         var header = new JpegXlHeader { Transfer = transfer, IsGray = true };
         // Whatever the profile says, the header knows the curve better.
-        var frame = GrayLikeCodec(Store(reference, Srgb, transfer), IccProfile.SrgbCurve);
+        var frame = GrayLikeCodec(Store(reference, Srgb, transfer), IccProfile.SrgbCurve, half);
 
         var (image, profiles) = ImageCodec.DecodeFrame(frame, header);
         AssertClose(reference, image, tolerance);
@@ -276,6 +284,36 @@ public sealed class JpegXlColorsTests : IDisposable
         }
     }
 
+    /// <summary>The colors in the file may be multiplied by the alpha: the stored values, before the codec's curve.</summary>
+    [Theory]
+    [InlineData(255, 0)]
+    [InlineData(128, 1)]
+    [InlineData(25, 1)]
+    public void MultipliedColorsAreDividedAsStored(byte alpha, int tolerance)
+    {
+        var header = new JpegXlHeader { Transfer = SrgbCurve, HasPremultipliedAlpha = true };
+        var reference = Reference();
+        for (int i = 3; i < reference.Pixels.Length; i += 4)
+            reference.Pixels[i] = alpha;
+        double[] stored = Store(reference, Srgb, SrgbCurve);
+        for (int i = 0; i < stored.Length; i++)
+            stored[i] *= i % 4 == 3 ? 1 : alpha / 255.0;
+        var frame = LikeCodec(stored, alpha: true);
+        Assert.False(JpegXlColors.IsLinearSrgb(frame.Format, header));
+        AssertClose(reference, ImageCodec.DecodeFrame(frame, header).Image, tolerance);
+    }
+
+    /// <summary>Multiplied linear colors are what their format says, so WIC divides them right.</summary>
+    [Fact]
+    public void MultipliedLinearColorsAreLeftToWic()
+    {
+        var header = new JpegXlHeader { Transfer = Linear, HasPremultipliedAlpha = true };
+        float light = (float)DecodeSrgb(100 / 255.0);
+        var frame = Frame([light / 2, light / 2, light / 2, 0.5f], 1, PixelFormats.Prgba128Float);
+        Assert.True(JpegXlColors.IsLinearSrgb(frame.Format, header));
+        AssertClose(TestImages.Fill(1, 1, 100, 100, 100, 128), ImageCodec.DecodeFrame(frame, header).Image, 1);
+    }
+
     /// <summary>More rows than go through the conversion at once, and the last strip is shorter.</summary>
     [Fact]
     public void LargeTransparentImageIsReadWhole()
@@ -292,7 +330,7 @@ public sealed class JpegXlColorsTests : IDisposable
         }
         byte[] bytes = MemoryMarshal.AsBytes<Half>(values).ToArray();
         var bitmap = BitmapSource.Create(width, height, 96, 96, PremultipliedHalf, null, bytes, width * 8);
-        Assert.Null(TestImages.Difference(reference, JpegXlColors.ReadStraightAlpha(bitmap)));
+        Assert.Null(TestImages.Difference(reference, JpegXlColors.ReadWithAlpha(bitmap, new JpegXlHeader { Transfer = SrgbCurve })));
     }
 
     /// <summary>With a profile the file only mentions there is nothing to go by, so the values are taken for sRGB.</summary>

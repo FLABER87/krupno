@@ -390,12 +390,12 @@ public static class ImageCodec
         if (jpegXl is null || !HighDynamicRange.IsFloat(frame.Format))
             return DecodePixels(frame, colorContexts);
 
-        if (HighDynamicRange.IsGrayHalf(frame.Format))
+        if (HighDynamicRange.IsGray(frame.Format))
             return DecodePixels(JpegXlColors.ReadGray(frame, jpegXl), jpegXl.Transfer is null ? colorContexts : null);
         if (colorContexts is not { Count: > 0 } && TryGet(() => JpegXlColors.CreateProfile(jpegXl)) is { } profile)
             colorContexts = new([profile]);
         return JpegXlColors.IsMislabeledAlpha(frame.Format, jpegXl)
-            ? (JpegXlColors.ReadStraightAlpha(frame), colorContexts)
+            ? (JpegXlColors.ReadWithAlpha(frame, jpegXl), colorContexts)
             : DecodePixels(frame, colorContexts);
     }
 

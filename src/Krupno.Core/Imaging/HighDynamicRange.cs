@@ -30,7 +30,6 @@ internal static class HighDynamicRange
 
     private static readonly Guid HeifContainer = new("e1e62521-6787-405b-a339-500715b5763f");
 
-    /// <summary>Numbers from the JPEG XL codec in this format are as stored in the file, not linear.</summary>
     private static readonly Guid GrayHalf = new("6fddc324-4e03-4bfe-b185-3d77768dc93e");
     private static readonly Guid PremultipliedHalf = new("58ad26c2-c623-4d9d-b320-387e49f8c442");
     private static readonly Guid PremultipliedFloat = new("6fddc324-4e03-4bfe-b185-3d77768dc91a");
@@ -43,6 +42,7 @@ internal static class HighDynamicRange
         new("6fddc324-4e03-4bfe-b185-3d77768dc93b"), // 48bppRGBHalf
         new("6fddc324-4e03-4bfe-b185-3d77768dc919"), // 128bppRGBAFloat
         new("6fddc324-4e03-4bfe-b185-3d77768dc91b"), // 128bppRGBFloat
+        new("6fddc324-4e03-4bfe-b185-3d77768dc911"), // 32bppGrayFloat
         GrayHalf, PremultipliedHalf, PremultipliedFloat,
     ];
 
@@ -126,7 +126,7 @@ internal static class HighDynamicRange
     private static Action<Vector4[]>? JpegXlToScRgb(PixelFormat format, JpegXlHeader header)
     {
         bool hlg = header.Transfer == JpegXlHeader.TransferHlg;
-        bool signal = IsGrayHalf(format);
+        bool signal = IsGray(format);
         float[]? table = (hlg, signal) switch
         {
             (true, true) => Hlg.Value,
@@ -165,7 +165,8 @@ internal static class HighDynamicRange
         };
     }
 
-    public static bool IsGrayHalf(PixelFormat format) => GetGuid(ref format) == GrayHalf;
+    /// <summary>In these formats the numbers from the JPEG XL codec are as stored in the file, not linear.</summary>
+    public static bool IsGray(PixelFormat format) => format == PixelFormats.Gray32Float || GetGuid(ref format) == GrayHalf;
 
     public static bool IsPremultiplied(PixelFormat format) => GetGuid(ref format) is var guid && (guid == PremultipliedHalf || guid == PremultipliedFloat);
 
