@@ -10,14 +10,19 @@ namespace Krupno.Core.Imaging;
 internal sealed record JpegXlHeader
 {
     /// <summary>Code points of ITU-T H.273, which JPEG XL uses too; its 11 for the primaries is Display P3.</summary>
-    public const uint TransferSrgb = 13, TransferPq = 16, TransferHlg = 18, PrimariesSrgb = 1, PrimariesBt2020 = 9, PrimariesP3 = 11;
+    public const uint TransferBt709 = 1, TransferLinear = 8, TransferSrgb = 13, TransferPq = 16, TransferDci = 17, TransferHlg = 18,
+        PrimariesSrgb = 1, PrimariesCustom = 2, PrimariesBt2020 = 9, PrimariesP3 = 11;
 
     /// <summary>Enough for the header of any real image; one that doesn't fit counts as unknown.</summary>
     private const int MaxHeaderBytes = 4096;
 
     /// <summary>0 for a plain gamma; null if an ICC profile describes the colors or the header is broken.</summary>
     public uint? Transfer { get; init; }
+    /// <summary>The power that turns light into the stored values, if <see cref="Transfer"/> is 0.</summary>
+    public double Gamma { get; init; }
     public uint Primaries { get; init; } = PrimariesSrgb;
+    public RgbPrimaries? CustomPrimaries { get; init; }
+    public Chromaticity White { get; init; } = Chromaticity.D65;
     public bool IsGray { get; init; }
     public bool HasPremultipliedAlpha { get; init; }
 
@@ -86,7 +91,7 @@ internal sealed record JpegXlHeader
 
     private static JpegXlHeader Parse(BitReader bits)
     {
-        const uint gray = 1, xyb = 2, custom = 2, unknown = 2;
+        const uint gray = 1, xyb = 2, whiteCustom = 2, whiteE = 10, whiteDci = 11, unknown = 2;
 
         SkipSize(bits);
         if (bits.Bool()) // All of the metadata is default.
@@ -118,16 +123,24 @@ internal sealed record JpegXlHeader
             return header;
         if (colorSpace == xyb)
             return header with { Transfer = 0 };
-        if (bits.Enum() == custom) // White point.
-            SkipChromaticity(bits);
+        header = header with
+        {
+            White = bits.Enum() switch
+            {
+                whiteCustom => ReadChromaticity(bits),
+                whiteE => new Chromaticity(1 / 3.0, 1 / 3.0),
+                whiteDci => new Chromaticity(0.314, 0.351),
+                _ => Chromaticity.D65,
+            },
+        };
         if (!header.IsGray)
         {
             header = header with { Primaries = bits.Enum() };
-            for (int i = 0; header.Primaries == custom && i < 3; i++)
-                SkipChromaticity(bits);
+            if (header.Primaries == PrimariesCustom)
+                header = header with { CustomPrimaries = new(ReadChromaticity(bits), ReadChromaticity(bits), ReadChromaticity(bits)) };
         }
         if (bits.Bool()) // A gamma instead of a code point.
-            return header with { Transfer = 0 };
+            return header with { Transfer = 0, Gamma = bits.Bits(24) / 1e7 };
         uint transfer = bits.Enum();
         return transfer == unknown ? header : header with { Transfer = transfer };
     }
@@ -206,10 +219,15 @@ internal sealed record JpegXlHeader
         return false;
     }
 
-    private static void SkipChromaticity(BitReader bits)
+    private static Chromaticity ReadChromaticity(BitReader bits)
     {
-        for (int i = 0; i < 2; i++)
-            bits.U32((0, 19), (524288, 19), (1048576, 20), (2097152, 21));
+        return new Chromaticity(ReadMillionths(), ReadMillionths());
+
+        double ReadMillionths()
+        {
+            uint value = bits.U32((0, 19), (524288, 19), (1048576, 20), (2097152, 21));
+            return ((value & 1) == 0 ? value / 2 : -(value / 2) - 1.0) / 1e6; // The sign is in the lowest bit.
+        }
     }
 
     /// <summary>Reads bits from the lowest one of each byte up. Throws EndOfStreamException past the end.</summary>

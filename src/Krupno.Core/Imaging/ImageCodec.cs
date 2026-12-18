@@ -98,10 +98,7 @@ public static class ImageCodec
                 BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
                 BitmapCacheOption.OnLoad);
             frame = decoder.Frames[0];
-            colorContexts = TryGet(() => frame.ColorContexts);
-            (image, colorContexts) = HighDynamicRange.IsHdr(frame, colorContexts, jpegXl)
-                ? (HighDynamicRange.ToSdr(frame, jpegXl), null)
-                : DecodePixels(frame, colorContexts);
+            (image, colorContexts) = DecodeFrame(frame, jpegXl);
         }
         // WIC reports some broken files with other exceptions, for example ArgumentException "The image is missing a frame".
         catch (Exception ex) when (ex is NotSupportedException or FileFormatException or ArgumentException or COMException
@@ -243,8 +240,7 @@ public static class ImageCodec
         }
         catch (Exception) when (WebPFallback(path) is { } webp)
         {
-            int width = Math.Max(1, (int)Math.Round((double)webp.Width * height / webp.Height));
-            return ToDisplayBitmap(Resampler.Resize(webp, width, Math.Max(1, height)), null, convertInPlace: true);
+            return ToThumbnail(webp, null, height);
         }
     }
 
@@ -281,11 +277,8 @@ public static class ImageCodec
     private static BitmapSource LoadThumbnailWic(string path, int height)
     {
         var (orientation, colorContexts, format) = ReadFrameInfo(path);
-        if (HighDynamicRange.IsFloat(format) && LoadHdr(path) is { } hdr)
-        {
-            int width = Math.Max(1, (int)Math.Round((double)hdr.Width * height / hdr.Height));
-            return ToDisplayBitmap(Resampler.Resize(hdr, width, height).ApplyExifOrientation(orientation), null, convertInPlace: true);
-        }
+        if (HighDynamicRange.IsFloat(format) && LoadFloat(path, format) is { } whole)
+            return ToThumbnail(whole.Image, whole.ColorContexts, height, orientation);
 
         var bitmap = new BitmapImage();
         bitmap.BeginInit();
@@ -311,20 +304,32 @@ public static class ImageCodec
         return ToDisplayBitmap(image.ApplyExifOrientation(orientation), profile, convertInPlace: true);
     }
 
+    /// <summary>A thumbnail of an image that had to be decoded whole.</summary>
+    internal static BitmapSource ToThumbnail(
+        ImageBuffer image, ReadOnlyCollection<ColorContext>? colorContexts, int height, int orientation = 1)
+    {
+        int width = Math.Max(1, (int)Math.Round((double)image.Width * height / image.Height));
+        var thumbnail = Resampler.Resize(image, width, Math.Max(1, height)).ApplyExifOrientation(orientation);
+        return ToDisplayBitmap(thumbnail, colorContexts, convertInPlace: true);
+    }
+
     /// <summary>
-    /// The pixels of an HDR image as <see cref="Load"/> reads them, or null if it isn't HDR. A thumbnail is made from the whole
-    /// image: its brightest spots may tell that it is HDR, and scaling would average them out.
+    /// A floating-point image as <see cref="Load"/> reads it, or null if WIC converts it right: an SDR one, except for some
+    /// JPEG XL. A thumbnail is made from the whole image: its brightest spots may tell that it is HDR, and scaling would average
+    /// them out.
     /// </summary>
-    private static ImageBuffer? LoadHdr(string path)
+    private static (ImageBuffer Image, ReadOnlyCollection<ColorContext>? ColorContexts)? LoadFloat(string path, PixelFormat format)
     {
         using var stream = File.OpenRead(path);
         var jpegXl = JpegXlHeader.Read(stream);
-        if (jpegXl is { IsHdr: false })
+        if (jpegXl is { IsHdr: false } && JpegXlColors.IsLinearSrgb(format, jpegXl))
             return null;
 
         var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
             BitmapCacheOption.OnLoad).Frames[0];
-        return HighDynamicRange.IsHdr(frame, TryGet(() => frame.ColorContexts), jpegXl) ? HighDynamicRange.ToSdr(frame, jpegXl) : null;
+        if (jpegXl is not null)
+            return DecodeFrame(frame, jpegXl);
+        return HighDynamicRange.IsHdr(frame, TryGet(() => frame.ColorContexts), null) ? (HighDynamicRange.ToSdr(frame), null) : null;
     }
 
     /// <summary>The image converted from <paramref name="profile"/> to sRGB and then scaled, without decoding it whole into memory.</summary>
@@ -370,6 +375,28 @@ public static class ImageCodec
         {
             return (1, null, default);
         }
+    }
+
+    /// <summary>
+    /// The frame's pixels as BGRA, and the profiles that describe them, see <see cref="DecodePixels"/>. HDR images and JPEG XL with
+    /// more than 8 bits per channel don't go through WIC's conversion as they are.
+    /// </summary>
+    /// <param name="jpegXl">The header, if the file is a JPEG XL.</param>
+    internal static (ImageBuffer Image, ReadOnlyCollection<ColorContext>? ColorContexts) DecodeFrame(BitmapFrame frame, JpegXlHeader? jpegXl)
+    {
+        var colorContexts = TryGet(() => frame.ColorContexts);
+        if (HighDynamicRange.IsHdr(frame, colorContexts, jpegXl))
+            return (HighDynamicRange.ToSdr(frame, jpegXl), null);
+        if (jpegXl is null || !HighDynamicRange.IsFloat(frame.Format))
+            return DecodePixels(frame, colorContexts);
+
+        if (HighDynamicRange.IsGrayHalf(frame.Format))
+            return DecodePixels(JpegXlColors.ReadGray(frame, jpegXl), jpegXl.Transfer is null ? colorContexts : null);
+        if (colorContexts is not { Count: > 0 } && TryGet(() => JpegXlColors.CreateProfile(jpegXl)) is { } profile)
+            colorContexts = new([profile]);
+        return JpegXlColors.IsMislabeledAlpha(frame.Format, jpegXl)
+            ? (JpegXlColors.ReadStraightAlpha(frame), colorContexts)
+            : DecodePixels(frame, colorContexts);
     }
 
     /// <summary>
