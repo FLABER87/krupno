@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-
 namespace Krupno.Core.Imaging;
 
 /// <summary>
@@ -13,9 +11,6 @@ internal sealed record JpegXlHeader
     public const uint TransferBt709 = 1, TransferLinear = 8, TransferSrgb = 13, TransferPq = 16, TransferDci = 17, TransferHlg = 18,
         PrimariesSrgb = 1, PrimariesCustom = 2, PrimariesBt2020 = 9, PrimariesP3 = 11;
 
-    /// <summary>Enough for the header of any real image; one that doesn't fit counts as unknown.</summary>
-    private const int MaxHeaderBytes = 4096;
-
     /// <summary>0 for a plain gamma; null if an ICC profile describes the colors or the header is broken.</summary>
     public uint? Transfer { get; init; }
     /// <summary>The power that turns light into the stored values, if <see cref="Transfer"/> is 0.</summary>
@@ -25,6 +20,12 @@ internal sealed record JpegXlHeader
     public Chromaticity White { get; init; } = Chromaticity.D65;
     public bool IsGray { get; init; }
     public bool HasPremultipliedAlpha { get; init; }
+    /// <summary>
+    /// The ICC profile of the stored colors, if the file has one instead of naming them. Null also if it is broken or not needed:
+    /// a lossy image stores its colors in a space of the format's own (XYB), and the codec converts them to sRGB; a grayscale
+    /// image comes from the codec with its profile.
+    /// </summary>
+    public byte[]? EmbeddedProfile { get; init; }
 
     public bool IsHdr => Transfer is TransferPq or TransferHlg;
 
@@ -35,7 +36,8 @@ internal sealed record JpegXlHeader
             return null;
         try
         {
-            return ReadCodestreamStart(stream) is { } bytes ? Parse(new BitReader(bytes)) : new JpegXlHeader();
+            var bits = new JpegXlBitReader(stream);
+            return bits.Bits(16) == 0x0AFF ? Parse(bits) : new JpegXlHeader();
         }
         catch (EndOfStreamException)
         {
@@ -47,56 +49,15 @@ internal sealed record JpegXlHeader
         }
     }
 
-    /// <summary>The first bytes of the codestream after its signature: a file of its own, or in a box of the container.</summary>
-    private static byte[]? ReadCodestreamStart(Stream stream)
-    {
-        stream.Position = 0;
-        var header = new byte[16];
-        stream.ReadExactly(header, 0, 2);
-        if (header[0] != 0xFF)
-        {
-            stream.Position = 0;
-            while (true)
-            {
-                long start = stream.Position;
-                stream.ReadExactly(header, 0, 8);
-                long size = BinaryPrimitives.ReadUInt32BigEndian(header);
-                var type = header.AsSpan(4, 4);
-                bool whole = type.SequenceEqual("jxlc"u8), part = type.SequenceEqual("jxlp"u8);
-                if (size == 1)
-                {
-                    stream.ReadExactly(header, 8, 8);
-                    size = BinaryPrimitives.ReadInt64BigEndian(header.AsSpan(8));
-                }
-                if (whole || part)
-                {
-                    // A part starts with its number; the first one comes first.
-                    if (part)
-                        stream.ReadExactly(header, 0, 4);
-                    break;
-                }
-                // Zero means "to the end of the file", so there is no codestream after such a box.
-                if (size < 8 || size > stream.Length - start)
-                    return null;
-                stream.Position = start + size;
-            }
-            stream.ReadExactly(header, 0, 2);
-        }
-        if (header[0] != 0xFF || header[1] != 0x0A)
-            return null;
-
-        var bytes = new byte[MaxHeaderBytes];
-        return bytes[..stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false)];
-    }
-
-    private static JpegXlHeader Parse(BitReader bits)
+    private static JpegXlHeader Parse(JpegXlBitReader bits)
     {
         const uint gray = 1, xyb = 2, whiteCustom = 2, whiteE = 10, whiteDci = 11, unknown = 2;
 
         SkipSize(bits);
         if (bits.Bool()) // All of the metadata is default.
             return new JpegXlHeader { Transfer = TransferSrgb };
-        if (bits.Bool()) // Extra fields.
+        bool extraFields = bits.Bool();
+        if (extraFields)
         {
             bits.Skip(3); // Orientation.
             if (bits.Bool())
@@ -112,7 +73,7 @@ internal sealed record JpegXlHeader
         bool premultiplied = false;
         for (uint i = 0; i < extraChannels; i++)
             premultiplied |= ReadExtraChannel(bits);
-        bits.Skip(1); // XYB.
+        bool xybEncoded = bits.Bool();
 
         if (bits.Bool()) // Default colors.
             return new JpegXlHeader { Transfer = TransferSrgb, HasPremultipliedAlpha = premultiplied };
@@ -120,7 +81,7 @@ internal sealed record JpegXlHeader
         uint colorSpace = bits.Enum();
         var header = new JpegXlHeader { IsGray = colorSpace == gray, HasPremultipliedAlpha = premultiplied };
         if (icc)
-            return header;
+            return header.IsGray || xybEncoded ? header : header with { EmbeddedProfile = ReadProfile(bits, extraFields) };
         if (colorSpace == xyb)
             return header with { Transfer = 0 };
         header = header with
@@ -145,7 +106,36 @@ internal sealed record JpegXlHeader
         return transfer == unknown ? header : header with { Transfer = transfer };
     }
 
-    private static void SkipSize(BitReader bits)
+    /// <summary>The profile that follows the rest of the header, from right after the description of the colors.</summary>
+    private static byte[]? ReadProfile(JpegXlBitReader bits, bool extraFields)
+    {
+        try
+        {
+            if (extraFields && !bits.Bool()) // The brightness the image is meant for.
+                bits.Skip(3 * 16 + 1);
+            SkipExtensions(bits);
+            if (!bits.Bool()) // Weights of the filters for upsampling by 2, 4 and 8.
+            {
+                uint custom = bits.Bits(3);
+                bits.Skip(((custom & 1) * 15 + (custom >> 1 & 1) * 55 + (custom >> 2) * 210) * 16);
+            }
+            return JpegXlIccReader.Read(bits);
+        }
+        catch (Exception ex) when (ex is EndOfStreamException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private static void SkipExtensions(JpegXlBitReader bits)
+    {
+        ulong size = 0;
+        for (ulong present = bits.U64(); present != 0; present &= present - 1)
+            size += bits.U64();
+        bits.Skip(size);
+    }
+
+    private static void SkipSize(JpegXlBitReader bits)
     {
         bool small = bits.Bool();
         SkipSide();
@@ -161,7 +151,7 @@ internal sealed record JpegXlHeader
         }
     }
 
-    private static void SkipPreview(BitReader bits)
+    private static void SkipPreview(JpegXlBitReader bits)
     {
         bool divisibleBy8 = bits.Bool();
         SkipSide();
@@ -177,7 +167,7 @@ internal sealed record JpegXlHeader
         }
     }
 
-    private static void SkipAnimation(BitReader bits)
+    private static void SkipAnimation(JpegXlBitReader bits)
     {
         bits.U32((100, 0), (1000, 0), (1, 10), (1, 30)); // Ticks per second: numerator and denominator.
         bits.U32((1, 0), (1001, 0), (1, 8), (1, 10));
@@ -185,7 +175,7 @@ internal sealed record JpegXlHeader
         bits.Skip(1); // Timecodes.
     }
 
-    private static void SkipBitDepth(BitReader bits)
+    private static void SkipBitDepth(JpegXlBitReader bits)
     {
         if (bits.Bool()) // Floating point.
         {
@@ -199,7 +189,7 @@ internal sealed record JpegXlHeader
     }
 
     /// <summary>Whether the channel is an alpha the colors are multiplied by.</summary>
-    private static bool ReadExtraChannel(BitReader bits)
+    private static bool ReadExtraChannel(JpegXlBitReader bits)
     {
         const uint alpha = 0, spotColor = 2, colorFilter = 5;
 
@@ -209,7 +199,7 @@ internal sealed record JpegXlHeader
         SkipBitDepth(bits);
         bits.U32((0, 0), (3, 0), (4, 0), (1, 3)); // Subsampling.
         uint nameBytes = bits.U32((0, 0), (0, 4), (16, 5), (48, 10));
-        bits.Skip((int)nameBytes * 8);
+        bits.Skip(nameBytes * 8);
         if (type == alpha)
             return bits.Bool();
         if (type == spotColor)
@@ -219,7 +209,7 @@ internal sealed record JpegXlHeader
         return false;
     }
 
-    private static Chromaticity ReadChromaticity(BitReader bits)
+    private static Chromaticity ReadChromaticity(JpegXlBitReader bits)
     {
         return new Chromaticity(ReadMillionths(), ReadMillionths());
 
@@ -228,39 +218,5 @@ internal sealed record JpegXlHeader
             uint value = bits.U32((0, 19), (524288, 19), (1048576, 20), (2097152, 21));
             return ((value & 1) == 0 ? value / 2 : -(value / 2) - 1.0) / 1e6; // The sign is in the lowest bit.
         }
-    }
-
-    /// <summary>Reads bits from the lowest one of each byte up. Throws EndOfStreamException past the end.</summary>
-    private sealed class BitReader(byte[] bytes)
-    {
-        private int _position;
-
-        public uint Bits(int count)
-        {
-            if (count > bytes.Length * 8 - _position)
-                throw new EndOfStreamException();
-            uint value = 0;
-            for (int i = 0; i < count; i++, _position++)
-                value |= (uint)((bytes[_position >> 3] >> (_position & 7)) & 1) << i;
-            return value;
-        }
-
-        public bool Bool() => Bits(1) != 0;
-
-        public void Skip(int count)
-        {
-            if (count > bytes.Length * 8 - _position)
-                throw new EndOfStreamException();
-            _position += count;
-        }
-
-        /// <summary>A number in one of four ranges that two bits choose from, each a start and a count of bits to add to it.</summary>
-        public uint U32(params ReadOnlySpan<(int Start, int Bits)> ranges)
-        {
-            var (start, count) = ranges[(int)Bits(2)];
-            return (uint)start + Bits(count);
-        }
-
-        public uint Enum() => U32((0, 0), (1, 0), (2, 4), (18, 6));
     }
 }

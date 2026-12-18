@@ -23,7 +23,7 @@ internal readonly record struct RgbPrimaries(Chromaticity Red, Chromaticity Gree
     public static readonly RgbPrimaries Bt2020 = new(new(0.708, 0.292), new(0.170, 0.797), new(0.131, 0.046));
 }
 
-/// <summary>Makes ICC profiles for images whose files describe their colors in another way.</summary>
+/// <summary>Makes ICC profiles for images whose files describe their colors in another way, and gives profiles to WPF.</summary>
 internal static class IccProfile
 {
     /// <summary>The curves from stored values to light, as in an ICC parametric curve: g, a, b, c, d.</summary>
@@ -77,6 +77,10 @@ internal static class IccProfile
         ];
         return tags.Any(tag => tag.Data.Length == 0) ? null : Assemble(tags);
     }
+
+    /// <summary>Whether the profile is one for RGB colors, by its header.</summary>
+    public static bool IsRgb(byte[] profile) =>
+        profile.Length >= 128 && profile.AsSpan(16, 4).SequenceEqual("RGB "u8) && profile.AsSpan(36, 4).SequenceEqual("acsp"u8);
 
     /// <summary>The profile for WPF, which can read one only from a file or an image: here from a one-pixel TIFF in memory.</summary>
     public static ColorContext ToColorContext(byte[] profile)
