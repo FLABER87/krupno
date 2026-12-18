@@ -85,8 +85,7 @@ public static class ImageCodec
             return LoadGif(path);
 
         using var stream = File.OpenRead(path);
-        bool jpegXl = IsJpegXl(stream);
-        bool? hdr = jpegXl ? JpegXlHeader.IsHdr(stream) : null;
+        var jpegXl = JpegXlHeader.Read(stream);
         BitmapDecoder decoder;
         BitmapFrame frame;
         ImageBuffer image;
@@ -100,8 +99,8 @@ public static class ImageCodec
                 BitmapCacheOption.OnLoad);
             frame = decoder.Frames[0];
             colorContexts = TryGet(() => frame.ColorContexts);
-            (image, colorContexts) = HighDynamicRange.IsHdr(frame, colorContexts, hdr)
-                ? (HighDynamicRange.ToSdr(frame), null)
+            (image, colorContexts) = HighDynamicRange.IsHdr(frame, colorContexts, jpegXl)
+                ? (HighDynamicRange.ToSdr(frame, jpegXl), null)
                 : DecodePixels(frame, colorContexts);
         }
         // WIC reports some broken files with other exceptions, for example ArgumentException "The image is missing a frame".
@@ -115,7 +114,7 @@ public static class ImageCodec
         }
 
         var metadata = frame.Metadata as BitmapMetadata;
-        int orientation = ReadOrientation(metadata, jpegXl);
+        int orientation = ReadOrientation(metadata, jpegXl is not null);
         image = image.ApplyExifOrientation(orientation);
         // A quarter turn swaps the axes, and with them the horizontal and vertical resolution.
         bool swapAxes = orientation is >= 5 and <= 8;
@@ -319,13 +318,13 @@ public static class ImageCodec
     private static ImageBuffer? LoadHdr(string path)
     {
         using var stream = File.OpenRead(path);
-        bool? hdr = IsJpegXl(stream) ? JpegXlHeader.IsHdr(stream) : null;
-        if (hdr == false)
+        var jpegXl = JpegXlHeader.Read(stream);
+        if (jpegXl is { IsHdr: false })
             return null;
 
         var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
             BitmapCacheOption.OnLoad).Frames[0];
-        return HighDynamicRange.IsHdr(frame, TryGet(() => frame.ColorContexts), hdr) ? HighDynamicRange.ToSdr(frame) : null;
+        return HighDynamicRange.IsHdr(frame, TryGet(() => frame.ColorContexts), jpegXl) ? HighDynamicRange.ToSdr(frame, jpegXl) : null;
     }
 
     /// <summary>The image converted from <paramref name="profile"/> to sRGB and then scaled, without decoding it whole into memory.</summary>

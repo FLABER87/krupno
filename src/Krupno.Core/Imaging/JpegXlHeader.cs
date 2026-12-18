@@ -3,31 +3,38 @@ using System.Buffers.Binary;
 namespace Krupno.Core.Imaging;
 
 /// <summary>
-/// The one thing the JPEG XL codec of Windows doesn't tell: whether the image is HDR. Read from the start of the codestream,
-/// laid out as in ISO/IEC 18181-1 (the same as in libjxl's headers.cc, image_metadata.cc and color_encoding_internal.cc).
+/// What the JPEG XL codec of Windows doesn't tell: how the colors of the image are encoded. Read from the start of the
+/// codestream, laid out as in ISO/IEC 18181-1 (the same as in libjxl's headers.cc, image_metadata.cc and
+/// color_encoding_internal.cc).
 /// </summary>
-internal static class JpegXlHeader
+internal sealed record JpegXlHeader
 {
+    /// <summary>Code points of ITU-T H.273, which JPEG XL uses too; its 11 for the primaries is Display P3.</summary>
+    public const uint TransferSrgb = 13, TransferPq = 16, TransferHlg = 18, PrimariesSrgb = 1, PrimariesBt2020 = 9, PrimariesP3 = 11;
+
     /// <summary>Enough for the header of any real image; one that doesn't fit counts as unknown.</summary>
     private const int MaxHeaderBytes = 4096;
 
-    private const uint TransferUnknown = 2, TransferPq = 16, TransferHlg = 18;
+    /// <summary>0 for a plain gamma; null if an ICC profile describes the colors or the header is broken.</summary>
+    public uint? Transfer { get; init; }
+    public uint Primaries { get; init; } = PrimariesSrgb;
+    public bool IsGray { get; init; }
+    public bool HasPremultipliedAlpha { get; init; }
 
-    /// <summary>
-    /// Whether the image is encoded with an HDR transfer function (PQ or HLG), or null if the header doesn't say: the colors
-    /// are described by an ICC profile, or the file is broken. Leaves the stream at its start.
-    /// </summary>
-    public static bool? IsHdr(Stream stream)
+    public bool IsHdr => Transfer is TransferPq or TransferHlg;
+
+    /// <summary>The header of a JPEG XL file, or null for any other file. Leaves the stream at its start.</summary>
+    public static JpegXlHeader? Read(Stream stream)
     {
+        if (!ImageCodec.IsJpegXl(stream))
+            return null;
         try
         {
-            return ReadCodestreamStart(stream) is { } bytes && ReadTransferFunction(new BitReader(bytes)) is { } transfer
-                ? transfer is TransferPq or TransferHlg
-                : null;
+            return ReadCodestreamStart(stream) is { } bytes ? Parse(new BitReader(bytes)) : new JpegXlHeader();
         }
         catch (EndOfStreamException)
         {
-            return null;
+            return new JpegXlHeader();
         }
         finally
         {
@@ -77,14 +84,13 @@ internal static class JpegXlHeader
         return bytes[..stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false)];
     }
 
-    /// <summary>The transfer function's code point as in ITU-T H.273, 0 for a plain gamma, or null if an ICC profile describes it.</summary>
-    private static uint? ReadTransferFunction(BitReader bits)
+    private static JpegXlHeader Parse(BitReader bits)
     {
-        const uint srgb = 13;
+        const uint gray = 1, xyb = 2, custom = 2, unknown = 2;
 
         SkipSize(bits);
         if (bits.Bool()) // All of the metadata is default.
-            return srgb;
+            return new JpegXlHeader { Transfer = TransferSrgb };
         if (bits.Bool()) // Extra fields.
         {
             bits.Skip(3); // Orientation.
@@ -98,30 +104,32 @@ internal static class JpegXlHeader
         SkipBitDepth(bits);
         bits.Skip(1); // Whether 16-bit buffers are enough.
         uint extraChannels = bits.U32((0, 0), (1, 0), (2, 4), (1, 12));
+        bool premultiplied = false;
         for (uint i = 0; i < extraChannels; i++)
-            SkipExtraChannel(bits);
+            premultiplied |= ReadExtraChannel(bits);
         bits.Skip(1); // XYB.
 
         if (bits.Bool()) // Default colors.
-            return srgb;
+            return new JpegXlHeader { Transfer = TransferSrgb, HasPremultipliedAlpha = premultiplied };
         bool icc = bits.Bool();
         uint colorSpace = bits.Enum();
+        var header = new JpegXlHeader { IsGray = colorSpace == gray, HasPremultipliedAlpha = premultiplied };
         if (icc)
-            return null;
-        const uint gray = 1, xyb = 2, custom = 2;
+            return header;
         if (colorSpace == xyb)
-            return 0;
+            return header with { Transfer = 0 };
         if (bits.Enum() == custom) // White point.
             SkipChromaticity(bits);
-        if (colorSpace != gray && bits.Enum() == custom) // Primaries.
+        if (!header.IsGray)
         {
-            for (int i = 0; i < 3; i++)
+            header = header with { Primaries = bits.Enum() };
+            for (int i = 0; header.Primaries == custom && i < 3; i++)
                 SkipChromaticity(bits);
         }
         if (bits.Bool()) // A gamma instead of a code point.
-            return 0;
+            return header with { Transfer = 0 };
         uint transfer = bits.Enum();
-        return transfer == TransferUnknown ? null : transfer;
+        return transfer == unknown ? header : header with { Transfer = transfer };
     }
 
     private static void SkipSize(BitReader bits)
@@ -177,23 +185,25 @@ internal static class JpegXlHeader
         }
     }
 
-    private static void SkipExtraChannel(BitReader bits)
+    /// <summary>Whether the channel is an alpha the colors are multiplied by.</summary>
+    private static bool ReadExtraChannel(BitReader bits)
     {
         const uint alpha = 0, spotColor = 2, colorFilter = 5;
 
         if (bits.Bool()) // Plain 8-bit alpha.
-            return;
+            return false;
         uint type = bits.Enum();
         SkipBitDepth(bits);
         bits.U32((0, 0), (3, 0), (4, 0), (1, 3)); // Subsampling.
         uint nameBytes = bits.U32((0, 0), (0, 4), (16, 5), (48, 10));
         bits.Skip((int)nameBytes * 8);
         if (type == alpha)
-            bits.Skip(1); // Premultiplied.
-        else if (type == spotColor)
+            return bits.Bool();
+        if (type == spotColor)
             bits.Skip(4 * 16);
         else if (type == colorFilter)
             bits.U32((1, 0), (0, 2), (3, 4), (19, 8));
+        return false;
     }
 
     private static void SkipChromaticity(BitReader bits)

@@ -7,8 +7,8 @@ using Krupno.Core.Imaging;
 namespace Krupno.Core.Tests;
 
 /// <summary>
-/// HDR images, which the codecs hand over as floating-point scRGB: 1.0 is 80 nits, and the white of an HDR image is 203. The
-/// codec for JPEG XL isn't here (see <see cref="JpegXlTests"/>), but the built-in one for JPEG XR gives the same pixels.
+/// HDR images, which the codecs hand over as floating-point scRGB: 1.0 is 80 nits, and the white of an HDR image is 203. JPEG XR
+/// has a codec in every Windows. The one for JPEG XL may be missing (see <see cref="JpegXlTests"/>), so the tests make what it gives.
 /// </summary>
 public sealed class HighDynamicRangeTests : IDisposable
 {
@@ -20,8 +20,10 @@ public sealed class HighDynamicRangeTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
-    /// <summary>64bppRGBAHalf, which WPF has no name for.</summary>
+    /// <summary>Formats WPF has no name for: 64bppRGBAHalf, 64bppPRGBAHalf and 16bppGrayHalf.</summary>
     private static PixelFormat HalfFormat => CreateFormat(new Guid("6fddc324-4e03-4bfe-b185-3d77768dc93a"));
+    private static PixelFormat PremultipliedHalfFormat => CreateFormat(new Guid("58ad26c2-c623-4d9d-b320-387e49f8c442"));
+    private static PixelFormat GrayHalfFormat => CreateFormat(new Guid("6fddc324-4e03-4bfe-b185-3d77768dc93e"));
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern PixelFormat CreateFormat(Guid guid);
@@ -89,54 +91,185 @@ public sealed class HighDynamicRangeTests : IDisposable
         return image;
     }
 
-    private static bool IsHdr(BitmapSource bitmap, bool? header = null) =>
+    private static bool IsHdr(BitmapSource bitmap, JpegXlHeader? header = null) =>
         HighDynamicRange.IsHdr(BitmapFrame.Create(bitmap), null, header);
+
+    private const uint Srgb = JpegXlHeader.PrimariesSrgb, Bt2020 = JpegXlHeader.PrimariesBt2020, P3 = JpegXlHeader.PrimariesP3;
+    private const uint Pq = JpegXlHeader.TransferPq, Hlg = JpegXlHeader.TransferHlg;
 
     /// <summary>The start of files written by libjxl through FFmpeg.</summary>
     [Theory]
-    [InlineData("/wrfQSQIAgEA7AJLOGiYwoN7", false)] // 8-bit sRGB.
-    [InlineData("AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAAJanhsbAoAAAEPanhsY/8K3/EDCQgCAQDsA0s4", false)] // 16-bit sRGB.
-    [InlineData("/wrf8QOQyY0ICAEA1ANLOGmY", false)] // 16-bit Display P3.
-    [InlineData("/wrf8QOQpwgIAgEA6ANLOGmY", false)] // 16-bit BT.2020 with the curve of BT.709.
-    [InlineData("/wrf8QMUNwIIAgEABAJLOGmY", false)] // 16-bit grayscale.
-    [InlineData("/wrfyQk5AIoWAQgIEAAMB0soJMZH", false)] // 32-bit floating-point, linear: 1.0 is its white.
-    [InlineData("/wrf8QPC03KAAcO3LziCMsBscCaV", null)] // 16-bit with an ICC profile.
-    [InlineData("AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAAJanhsbAoAAAEPanhsY/8K3wX8AOTRIw4HAAAAgAgCAQDIA0s4", true)] // PQ, BT.2020.
-    [InlineData("/wrfBfwk5NEjDgcAAACAACUIAIQOdz/I", true)] // The same, lossy and without a container.
-    [InlineData("/wrfBfwAZNIjDgcAAACACAIBALQDSzg=", true)] // PQ, Display P3.
-    [InlineData("/wrfBfwAFD3icAAAAAAICAIBALADSzg=", true)] // PQ, the primaries of sRGB.
-    [InlineData("/wrfBfwARY84HAAAAAACCAIBAPwBSzg=", true)] // PQ, grayscale.
-    [InlineData("/wrfBfwIfgDIo0ccDgAAAAABCAgQAHg=", true)] // PQ with transparency.
-    [InlineData("AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAAJanhsbAoAAAEWanhscAAAAAD/Ct8FxQD4AcijRxwOAAAAAAEI", true)] // PQ, animated, in parts.
-    [InlineData("/wrfBfwA5BkI9BgAAAAAAggCAQD0A0s=", true)] // HLG, BT.2020.
-    public void JpegXlHeaderTellsHdr(string start, bool? expected)
+    [InlineData("/wrfQSQIAgEA7AJLOGiYwoN7", 13u, Srgb)] // 8-bit sRGB.
+    [InlineData("AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAAJanhsbAoAAAEPanhsY/8K3/EDCQgCAQDsA0s4", 13u, Srgb)] // 16-bit sRGB.
+    [InlineData("/wrf8QOQyY0ICAEA1ANLOGmY", 13u, P3)] // 16-bit Display P3.
+    [InlineData("/wrf8QOQpwgIAgEA6ANLOGmY", 1u, Bt2020)] // 16-bit BT.2020 with the curve of BT.709.
+    [InlineData("/wrf8QMUNwIIAgEABAJLOGmY", 13u, Srgb, true)] // 16-bit grayscale.
+    [InlineData("/wrfyQk5AIoWAQgIEAAMB0soJMZH", 8u, Srgb)] // 32-bit floating-point, linear: 1.0 is its white.
+    [InlineData("/wrf8QPC03KAAcO3LziCMsBscCaV", null, Srgb)] // 16-bit with an ICC profile.
+    [InlineData("AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAAJanhsbAoAAAEPanhsY/8K3wX8AOTRIw4HAAAAgAgCAQDIA0s4", Pq, Bt2020)]
+    [InlineData("/wrfBfwk5NEjDgcAAACAACUIAIQOdz/I", Pq, Bt2020)] // Lossy and without a container.
+    [InlineData("/wrfBfwAZNIjDgcAAACACAIBALQDSzg=", Pq, P3)]
+    [InlineData("/wrfBfwAFD3icAAAAAAICAIBALADSzg=", Pq, Srgb)]
+    [InlineData("/wrfBfwARY84HAAAAAACCAIBAPwBSzg=", Pq, Srgb, true)]
+    [InlineData("/wrfBfwIfgDIo0ccDgAAAAABCAgQAHg=", Pq, Bt2020)] // With transparency.
+    [InlineData("AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAAJanhsbAoAAAEWanhscAAAAAD/Ct8FxQD4AcijRxwOAAAAAAEI", Pq, Bt2020)] // Animated, in parts.
+    [InlineData("/wrfBfwA5BkI9BgAAAAAAggCAQD0A0s=", Hlg, Bt2020)]
+    public void JpegXlHeaderTellsTheColors(string start, uint? transfer, uint primaries, bool gray = false)
     {
         byte[] bytes = Convert.FromBase64String(start);
         using var stream = new MemoryStream(bytes);
-        Assert.Equal(expected, JpegXlHeader.IsHdr(stream));
+        var expected = new JpegXlHeader { Transfer = transfer, Primaries = primaries, IsGray = gray };
+        Assert.Equal(expected, JpegXlHeader.Read(stream));
+        Assert.Equal(transfer is Pq or Hlg, expected.IsHdr);
         Assert.Equal(0, stream.Position);
 
         // Cut short anywhere, the header either still says the same or says nothing.
-        for (int length = 0; length < bytes.Length; length++)
+        for (int length = 12; length < bytes.Length; length++)
         {
             using var part = new MemoryStream(bytes, 0, length);
-            bool? hdr = JpegXlHeader.IsHdr(part);
-            Assert.True(hdr is null || hdr == expected, $"{hdr} from {length} bytes");
+            var header = JpegXlHeader.Read(part);
+            Assert.True(header == expected || header == new JpegXlHeader(), $"{header} from {length} bytes");
             Assert.Equal(0, part.Position);
         }
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ")] // A PNG.
     [InlineData("AAAADEpYTCANCocKAAAAAGp4bCAAAAAA/wrfBfwk5NEjDgcAAACAACUIAIQOdz/I")] // A box to the end of the file, then PQ.
     [InlineData("AAAADEpYTCANCocK/////2p4bCAAAAAA/wrfBfwk5NEjDgcAAACAACUIAIQOdz/I")] // A box longer than the file.
     [InlineData("AAAADEpYTCANCocKAAAAAWp4bCCAAAAAAAAAAP8K3wX8JOTRIw4HAAAAgAAlCACEDnc/yA==")] // A negative 64-bit length.
     public void BrokenJpegXlHeaderTellsNothing(string file)
     {
         using var stream = new MemoryStream(Convert.FromBase64String(file));
-        Assert.Null(JpegXlHeader.IsHdr(stream));
+        Assert.Equal(new JpegXlHeader(), JpegXlHeader.Read(stream));
         Assert.Equal(0, stream.Position);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ")] // A PNG.
+    public void OtherFilesHaveNoJpegXlHeader(string file)
+    {
+        using var stream = new MemoryStream(Convert.FromBase64String(file));
+        Assert.Null(JpegXlHeader.Read(stream));
+        Assert.Equal(0, stream.Position);
+    }
+
+    /// <summary>Linear sRGB to the linear colors of other primaries, row by row.</summary>
+    private static readonly double[] ToBt2020 = [0.627404, 0.329283, 0.043313, 0.069097, 0.919540, 0.011362, 0.016391, 0.088013, 0.895595];
+    private static readonly double[] ToP3 = [0.822462, 0.177538, 0, 0.033194, 0.966806, 0, 0.017083, 0.072397, 0.910520];
+    private static readonly double[] FromBt2020 = [1.660491, -0.587641, -0.072850, -0.124550, 1.132900, -0.008349, -0.018151, -0.100579, 1.118730];
+
+    private static double[] Multiply(double[] matrix, double[] color) =>
+        [.. Enumerable.Range(0, 3).Select(row => matrix[row * 3] * color[0] + matrix[row * 3 + 1] * color[1] + matrix[row * 3 + 2] * color[2])];
+
+    /// <summary>Linear colors with the white of HDR at 1.0 to the HLG signal of a 1000-nit display (ITU-R BT.2100).</summary>
+    private static double[] EncodeHlg(double[] color, double luminance)
+    {
+        double gain = luminance <= 0 ? 0 : Math.Pow(luminance * 0.203, 1 / 1.2 - 1) * 0.203;
+        return Array.ConvertAll(color, value => value * gain is var scene && scene <= 1 / 12.0
+            ? Math.Sqrt(3 * Math.Max(scene, 0))
+            : 0.17883277 * Math.Log(12 * scene - 0.28466892) + 0.55991073);
+    }
+
+    private static double EncodePq(double nits)
+    {
+        double power = Math.Pow(nits / 10000, 2610 / 16384.0);
+        return Math.Pow((3424 / 4096.0 + 2413 / 128.0 * power) / (1 + 2392 / 128.0 * power), 2523 / 32.0);
+    }
+
+    /// <summary>
+    /// The image as the codec for JPEG XL decodes it (measured with version 1.2.73): PQ goes to scRGB as if the primaries were
+    /// those of BT.2020, HLG only through the curve of sRGB, and neither is done to a grayscale image.
+    /// </summary>
+    private static BitmapSource LikeJpegXlCodec(ImageBuffer image, uint transfer, uint primaries, bool gray = false, PixelFormat? format = null)
+    {
+        var values = new List<Half>();
+        for (int i = 0; i < image.Pixels.Length; i += 4)
+        {
+            double[] color = [ToLinear(image.Pixels[i + 2]), ToLinear(image.Pixels[i + 1]), ToLinear(image.Pixels[i])];
+            double luminance = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
+            double[] stored = primaries == Bt2020 ? Multiply(ToBt2020, color) : primaries == P3 ? Multiply(ToP3, color) : color;
+            if (gray)
+            {
+                values.Add((Half)(transfer == Pq ? EncodePq(color[1] * 203) : EncodeHlg(color, color[1])[1]));
+                continue;
+            }
+            var decoded = transfer == Pq
+                ? Array.ConvertAll(Multiply(FromBt2020, stored), value => value * HdrWhite)
+                : Array.ConvertAll(EncodeHlg(stored, luminance), signal => signal <= 0.04045 ? signal / 12.92 : Math.Pow((signal + 0.055) / 1.055, 2.4));
+            values.AddRange(decoded.Select(value => (Half)value));
+            values.Add((Half)(image.Pixels[i + 3] / 255.0));
+        }
+        int stride = image.Width * (gray ? 2 : 8);
+        return BitmapSource.Create(image.Width, image.Height, 96, 96, gray ? GrayHalfFormat : format ?? HalfFormat, null,
+            MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(values)).ToArray(), stride);
+    }
+
+    private static void AssertClose(ImageBuffer expected, ImageBuffer actual, int tolerance)
+    {
+        Assert.Equal((expected.Width, expected.Height), (actual.Width, actual.Height));
+        for (int i = 0; i < expected.Pixels.Length; i++)
+        {
+            if (Math.Abs(expected.Pixels[i] - actual.Pixels[i]) > tolerance)
+                Assert.Fail($"Value {i}: {actual.Pixels[i]}, expected {expected.Pixels[i]}");
+        }
+    }
+
+    [Theory]
+    [InlineData(Pq, Bt2020)]
+    [InlineData(Pq, P3)]
+    [InlineData(Pq, Srgb)]
+    [InlineData(Hlg, Bt2020)]
+    [InlineData(Hlg, P3)]
+    public void JpegXlIsReadAsItsSdrVersion(uint transfer, uint primaries)
+    {
+        var reference = Reference();
+        var header = new JpegXlHeader { Transfer = transfer, Primaries = primaries };
+        // HLG loses more on the way: the dark channel of a saturated color is the difference of two rounded numbers.
+        int tolerance = transfer == Hlg ? 3 : 1;
+        var bitmap = LikeJpegXlCodec(reference, transfer, primaries);
+        Assert.True(IsHdr(bitmap, header));
+        AssertClose(reference, HighDynamicRange.ToSdr(bitmap, header), tolerance);
+        // With transparency the codec says the colors are premultiplied, but they aren't. WIC drops the color of the one fully
+        // transparent pixel, which nobody sees.
+        reference.Pixels.AsSpan(^4..).Clear();
+        bitmap = LikeJpegXlCodec(reference, transfer, primaries, format: PremultipliedHalfFormat);
+        Assert.True(IsHdr(bitmap, header));
+        AssertClose(reference, HighDynamicRange.ToSdr(bitmap, header), tolerance);
+    }
+
+    [Theory]
+    [InlineData(Pq)]
+    [InlineData(Hlg)]
+    public void GrayscaleJpegXlIsReadAsItsSdrVersion(uint transfer)
+    {
+        var reference = new ImageBuffer(256, 1);
+        for (int x = 0; x < 256; x++)
+        {
+            reference.Pixels.AsSpan(x * 4, 3).Fill((byte)x);
+            reference.Pixels[x * 4 + 3] = 255;
+        }
+        var header = new JpegXlHeader { Transfer = transfer, IsGray = true };
+        var bitmap = LikeJpegXlCodec(reference, transfer, Srgb, gray: true);
+        Assert.True(IsHdr(bitmap, header));
+        AssertClose(reference, HighDynamicRange.ToSdr(bitmap, header), 1);
+    }
+
+    /// <summary>What the codec gave for a known color on Windows 11 25H2, to two or three decimals.</summary>
+    [Theory]
+    [InlineData(Pq, Bt2020, 1.47f, 0.32f, 0.08f, 200, 100, 50)]
+    [InlineData(Pq, P3, 1.88f, 0.25f, 0.08f, 200, 100, 50)]
+    [InlineData(Pq, P3, -0.08f, 0.33f, 1.49f, 50, 100, 200)]
+    [InlineData(Pq, Srgb, 2.23f, 0.18f, 0.03f, 200, 100, 50)]
+    [InlineData(Pq, Srgb, 0.21f, 1.22f, 1.90f, 135, 180, 220)]
+    [InlineData(Hlg, Bt2020, 0.522f, 0.522f, 0.522f, 255, 255, 255)]
+    [InlineData(Hlg, Bt2020, 0.188f, 0.188f, 0.188f, 128, 128, 128)]
+    [InlineData(Hlg, Bt2020, 0.42f, 0.34f, 0.25f, 226, 180, 152)]
+    public void MeasuredJpegXlColorsAreRight(uint transfer, uint primaries, float r, float g, float b, byte red, byte green, byte blue)
+    {
+        var header = new JpegXlHeader { Transfer = transfer, Primaries = primaries };
+        var image = HighDynamicRange.ToSdr(Fill(r, g, b), header);
+        AssertClose(TestImages.Fill(4, 4, blue, green, red), image, 4);
     }
 
     [Theory]
@@ -208,10 +341,12 @@ public sealed class HighDynamicRangeTests : IDisposable
     [Fact]
     public void HeaderDecidesOverTheBrightness()
     {
-        Assert.True(IsHdr(Fill(0.1f, 0.1f, 0.1f), header: true));
-        Assert.False(IsHdr(Fill(5, 5, 5), header: false));
+        var hdr = new JpegXlHeader { Transfer = Pq, Primaries = Bt2020 };
+        Assert.True(IsHdr(Fill(0.1f, 0.1f, 0.1f), hdr));
+        Assert.False(IsHdr(Fill(5, 5, 5), new JpegXlHeader { Transfer = JpegXlHeader.TransferSrgb }));
+        Assert.False(IsHdr(Fill(5, 5, 5), new JpegXlHeader()));
         // An integer format is never scRGB, whatever the header says.
-        Assert.False(IsHdr(new FormatConvertedBitmap(Fill(5, 5, 5), PixelFormats.Bgra32, null, 0), header: true));
+        Assert.False(IsHdr(new FormatConvertedBitmap(Fill(5, 5, 5), PixelFormats.Bgra32, null, 0), hdr));
     }
 
     /// <summary>Photo editors write such files, with their white at 1.0 and highlights above it.</summary>
