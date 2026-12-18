@@ -17,7 +17,8 @@ internal static class JpegXlColors
 {
     /// <summary>Whether the pixels are what their format says, so that WIC converts them right.</summary>
     public static bool IsLinearSrgb(PixelFormat format, JpegXlHeader header) =>
-        !HighDynamicRange.IsGray(format) && !IsMislabeledAlpha(format, header) && GetColors(header) is null;
+        !HighDynamicRange.IsGray(format) && !IsMislabeledAlpha(format, header)
+        && header.EmbeddedProfile is null && GetColors(header) is null;
 
     /// <summary>
     /// Whether the format says that the linear colors are multiplied by the alpha, but they aren't: not at all, or it was done to
@@ -27,13 +28,16 @@ internal static class JpegXlColors
         HighDynamicRange.IsPremultiplied(format) && !(header.HasPremultipliedAlpha && header.Transfer == JpegXlHeader.TransferLinear);
 
     /// <summary>
-    /// The profile for the pixels after WIC's conversion, or null if they are sRGB or nothing is known about them: an ICC
-    /// profile in the file is compressed in a way of its own, and the codec doesn't give it away.
+    /// The profile for the pixels after WIC's conversion: the one in the file, which the codec doesn't give, or one made from
+    /// the header. Null if the pixels are sRGB, nothing is known about them, or the profile isn't for RGB colors.
     /// </summary>
-    public static ColorContext? CreateProfile(JpegXlHeader header) =>
-        GetColors(header) is var (name, primaries, white, curve) && IccProfile.CreateRgb(name, primaries, white, curve) is { } profile
-            ? IccProfile.ToColorContext(profile)
-            : null;
+    public static ColorContext? CreateProfile(JpegXlHeader header)
+    {
+        byte[]? profile = header.EmbeddedProfile;
+        if (profile is null && GetColors(header) is var (name, primaries, white, curve))
+            profile = IccProfile.CreateRgb(name, primaries, white, curve);
+        return profile is not null && IccProfile.IsRgb(profile) ? IccProfile.ToColorContext(profile) : null;
+    }
 
     private static (string Name, RgbPrimaries Primaries, Chromaticity White, double[] Curve)? GetColors(JpegXlHeader header)
     {

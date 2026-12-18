@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -212,10 +214,16 @@ public sealed class JpegXlColorsTests : IDisposable
         var frame = LikeCodec(stored);
         Assert.False(JpegXlColors.IsLinearSrgb(frame.Format, header));
 
-        var (image, profiles) = ImageCodec.DecodeFrame(frame, header);
+        byte[] profile = AssertGetsProfile(reference, stored, header);
+        Assert.True(profile.AsSpan().IndexOf(Encoding.BigEndianUnicode.GetBytes(name)) > 0);
+    }
+
+    /// <summary>Checks the pixels, the preview, the thumbnail and the results of such a file, and returns its profile.</summary>
+    private byte[] AssertGetsProfile(ImageBuffer reference, double[] stored, JpegXlHeader header)
+    {
+        var (image, profiles) = ImageCodec.DecodeFrame(LikeCodec(stored), header);
         AssertClose(ToLevels(stored), image, 1);
         byte[] profile = Bytes(Assert.Single(profiles!));
-        Assert.True(profile.AsSpan().IndexOf(Encoding.BigEndianUnicode.GetBytes(name)) > 0);
 
         // The preview shows the colors as they were, up to the precision of WIC (3 levels in the dark for any profile) and of
         // 8 bits per channel: one level of a dark color in BT.709, or of a dark channel next to a bright one in a wide gamut, is
@@ -240,6 +248,7 @@ public sealed class JpegXlColorsTests : IDisposable
         string bmp = Path.Combine(_root, "result.bmp");
         ImageCodec.Save(image, bmp, ImageFileFormat.Bmp, new SaveOptions { Source = source });
         AssertClose(preview, ImageCodec.Load(bmp).Image, 1);
+        return profile;
 
         static ImageBuffer OnlyGray(ImageBuffer image)
         {
@@ -247,6 +256,255 @@ public sealed class JpegXlColorsTests : IDisposable
             image.Pixels.AsSpan(0, gray.Pixels.Length).CopyTo(gray.Pixels);
             return gray;
         }
+    }
+
+    /// <summary>
+    /// The starts of files with the same ICC profile. The first one is by libjxl (through FFmpeg), which uses only a part of what
+    /// the format has for profiles. The others, by an encoder that chose at random, use the rest; libjxl reads them as well.
+    /// </summary>
+    private static readonly string[] StartsWithProfile =
+    [
+        "/wpH8APCXYKEA2RDtpcKxX13R4UW/o6WcOTvW2Ex3wN2Psd2Psuj0Wi09BYBHAQA/qv2PAAAAAAAAAAAAAAAACBlKgAAzzBuJouWQ6XMHPpA4Mh5YyYNmxJS" +
+        "pgLwDONm8ms5Q4aDqL1WDzq9Rgf1cr2//vvvvziiNEhjRxlVx6HDbEwpsjtffGLGpPKemCZjp1BG2QA=",
+        "/wpH8APCqUL/EPAQgAQEGQCACQCUMxNADIZiDIZiMBqjyILneTxfUJL7MQjcZ6tdj4keKoF8AKmPEGUz47BWa+2ejAOUKauGM4o7X141WPgsLWHJZCj3qLCY" +
+        "c4E3Z8irB8c52wEsBAC+qzbGn4tM2dzYHR0cTSVALSohDMglKvOCyDFjY5FLw8JkfKgCqEYVpKndTUfTw8cpQwf3llY2mmHT5xkscFbbuEG9bO+v//77L64U" +
+        "DXKxpTU6XbBkaQuARYvrxS2H7C5wwuRC8McvMyYn7ynTMt4UyqgN",
+        "/wpH8APC8wIDIA4MHxi2wRJlnd/KmDTV0wPZCperlNkOiW7OFRhygWBNQRQsuE4z3iDxCyR+G+ecD/0QyvfBdCLcgLU26gNQOMTzyOIeNuG2CzebJIQTbWaK" +
+        "UCSBTRNEmyn6/+CEG+BhdUg3t/Dy8/6SH6Ig2BQx5AGWJEEbw/uS1UxIRrbPWgZg00u69bcqafLofWCmpWdAyuUFrQnTrB1Oyi5Ko6pK8xBrtUQ5XFm+omwR" +
+        "fwDQCQBsUwsBAAAAAAAAAAAAAADAu1G2v23ZJnGmVFnS2Vu+U0/YgfuFT8G8bU4+3xNjHvydO0OZ16mtCvtpfcLif5FVqpls+DMsuIkuyx2iYf3B114cTauF" +
+        "+sqMq44Id2dY7NLcBvgzYpbHmbO6LbKWUnf9yJ2DXG6A6wYkPmJIf77UDgDzGdNIkey/SjkIrMZSU0blJ0YybAoxsAE=",
+        "/wpH8AMSZbMEBp8fOqirXjN2Tqhyov4urqTIuBoR0vUcXU+4vxudV7cUsfXLenOfKBwC4AKcC4DANI7ZTQJhDDYXtpcFM9O8a8Z10CephY2yP93aUcbAMPLE" +
+        "TkdpRTbSMcZIU2INMQaD7LDL4bDtKmCb+w4xxhijGiXahpSkEs8npU66Sl/tpAB4lFShVnuYiHY+CnjUK2CwgT+vMIKCwBhc95kGHvLB0dVgGwsyafNwakgv" +
+        "OGXDR2cTGRzSMMqE5iYiuuqtmS5J56ZWbgK/G+x0Mr/+P55UVeanC1Wdi7SJNdk+ddrrEBlESvu/XuGd97vatY7MToJmD4CthyqqBW+clX+mr///j4tyKSCm" +
+        "CjDp5LKImbHh+C/ZfT4RIXgzsehkUBO3mXJ35RI=",
+        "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" +
+        "wU7QgRM=",
+        "/wpH8APCtcITABKUuv2Agr57muWRpQJAmDJdomRgc9nDQfqeJoC6GZhr+gqaERzIOfJ+xIEtRKO42vdJqPAMlTDk5FBuaVIopg6gJzX2wg8MvE6u8aya8Npm" +
+        "1cya+QGalrpWTsAgMcwUljgjTQDDKOOLJqbIYmkra+34lekE/HfmAw4EgpiZWsDJyL3W01+ly147FeRLy+vr379/cTvHkkqDVFgotLITu2QHBcNEF5KsTthQ" +
+        "2fDmfMCrqQmZ90RdM5hJlFpu",
+        "/wpHBPyAwN8CAAAAwK1CEfAIgD8CsdECAIEAmAAoYykBAJgA8JCsAPDfVPSppg0NzRCcoUMHQwsphULBGQqlU7eubcBOJhNsCDiJcZL93zzOm2yLEHFRPBYq" +
+        "3C0kvNxaMFMoJkqInUBHAD6C93SjkWqcd9eQzoKHcr/889NHP3vin5IjJxIaWg5UbKkpd/V5c4H0rk9/vPMWZvkqGZ61ax3ss/Q9C8YW6IVv++y3335x4fmv" +
+        "gWDYAsbqwl+vnzCdgEjrmqIt+nnk326qCpTbBJMcYqE+XQM=",
+        "/wpHBPyAwN8CAAAAwL3CIQADBEFgZ0NVayAGT7yLMcabzTAoAMDjMRWA66G/gsJtJyiBJHgWSIUJEZhgMWY4xQaJIFHPPqshm0oO41ezWDZhDPQY9GEk2ivU" +
+        "Ju5lqyOHY0PNILtJNlnWtSEaYFZ4n/2zA+QsFJHNFVFdxdVp9qm2PTzof02ZF4lJQ3DfgZRNudl0RxjeyiUNv6kLVzkyMW6SB6ZgYG1v4cD7w4HgjyDVAXcp" +
+        "3F1I6G6eMuiGW9+Wi/kYNuD+D9giDA==",
+    ];
+
+    /// <summary>The start of a lossless file with the profile, stored the simplest way: each byte of it takes eight bits.</summary>
+    private static byte[] StartWithProfile(byte[] profile, bool gray = false, bool xyb = false)
+    {
+        // The header of the profile is the difference from a typical one, and a command copies the rest.
+        var typical = new byte[128];
+        BinaryPrimitives.WriteInt32BigEndian(typical, profile.Length);
+        typical[8] = 4;
+        "mntrRGB XYZ "u8.CopyTo(typical.AsSpan(12));
+        "acsp"u8.CopyTo(typical.AsSpan(36));
+        new byte[] { 0xF6, 0xD6, 0, 1, 0, 0, 0, 0, 0xD3, 0x2D }.CopyTo(typical, 70);
+        byte[] commands = [0, 1, .. Number(profile.Length - typical.Length)];
+        byte[] stored =
+        [
+            .. Number(profile.Length), .. Number(commands.Length), .. commands,
+            .. typical.Select((value, i) => (byte)(profile[i] - value)), .. profile[typical.Length..],
+        ];
+
+        var bits = new List<bool>();
+        Write(16, 0x0AFF);
+        Write(9, 0b001_00000_1); // 8x8.
+        Write(3, 0); // Not all of the metadata is default, no extra fields, integers
+        Write(8, 15 << 2 | 3); // of 16 bits.
+        Write(3, 0); // No extra channels.
+        Write(1, xyb ? 1 : 0);
+        Write(2, 0b10); // Not the default colors, a profile.
+        Write(2, gray ? 1 : 0);
+        Write(2, 0); // No extensions.
+        Write(1, 1); // The default filters.
+
+        Write(14, 3 | (stored.Length & 0xFFF) << 2); // The size: 12 bits, then 8 more at a time.
+        for (int rest = stored.Length >> 12; rest > 0; rest >>= 8)
+            Write(9, 1 | (rest & 0xFF) << 1);
+        Write(1, 0);
+        Write(1, 0); // No repetitions.
+        Write(3, 1); // One code for all the contexts,
+        Write(1, 1); // a prefix code.
+        Write(12, 8); // A number below 2^8 is stored as it is.
+        Write(12, 127 << 5 | 7 << 1 | 1); // 256 symbols, and all their codes have 8 bits: the only length that occurs.
+        Write(2, 0);
+        for (int i = 0; i < 18; i++)
+            Write(2, i == 10 ? 2 : 0);
+        foreach (byte value in stored)
+        {
+            for (int i = 7; i >= 0; i--)
+                Write(1, value >> i & 1);
+        }
+        var bytes = new byte[(bits.Count + 7) / 8];
+        for (int i = 0; i < bits.Count; i++)
+            bytes[i / 8] |= (byte)((bits[i] ? 1 : 0) << i % 8);
+        return bytes;
+
+        void Write(int count, int value)
+        {
+            for (int i = 0; i < count; i++)
+                bits.Add((value >> i & 1) != 0);
+        }
+        static IEnumerable<byte> Number(int value)
+        {
+            for (; value > 127; value >>= 7)
+                yield return (byte)(value & 127 | 128);
+            yield return (byte)value;
+        }
+    }
+
+    /// <summary>The codestream in a container: whole, or in parts cut at these places, with another box after each.</summary>
+    private static byte[] InContainer(byte[] codestream, params int[] cuts)
+    {
+        var file = new List<byte>([0, 0, 0, 12, .. "JXL "u8, 0x0D, 0x0A, 0x87, 0x0A]);
+        Add("ftyp"u8, [.. "jxl \0\0\0\0jxl "u8]);
+        if (cuts.Length == 0)
+            Add("jxlc"u8, codestream);
+        for (int i = 0; i <= cuts.Length && cuts.Length > 0; i++)
+        {
+            int start = i == 0 ? 0 : cuts[i - 1], end = i == cuts.Length ? codestream.Length : cuts[i];
+            Add("jxlp"u8, [(byte)(i == cuts.Length ? 0x80 : 0), 0, 0, (byte)i, .. codestream[start..end]]);
+            Add("xml "u8, [.. "<x/>"u8]);
+        }
+        return [.. file];
+
+        void Add(ReadOnlySpan<byte> type, byte[] data)
+        {
+            var size = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(size, data.Length + 8);
+            file.AddRange([.. size, .. type, .. data]);
+        }
+    }
+
+    private static JpegXlHeader ReadHeader(byte[] file)
+    {
+        using var stream = new MemoryStream(file);
+        var header = JpegXlHeader.Read(stream)!;
+        Assert.Equal(0, stream.Position);
+        return header;
+    }
+
+    [Fact]
+    public void ProfileInTheFileIsReadExactly()
+    {
+        for (int i = 0; i < StartsWithProfile.Length; i++)
+        {
+            byte[] start = Convert.FromBase64String(StartsWithProfile[i]);
+            foreach (byte[] file in (byte[][])[start, InContainer(start), InContainer(start, 1, 2, 2, 13, start.Length - 1)])
+            {
+                var header = ReadHeader(file);
+                Assert.Null(header.Transfer);
+                Assert.Equal((i, 440), (i, header.EmbeddedProfile?.Length));
+                Assert.Equal("71DF35F573E1789EB0C3824C52D498A443CB0D1277EF4F331EBFBA2179F9D159",
+                    Convert.ToHexString(SHA256.HashData(header.EmbeddedProfile!)));
+            }
+        }
+    }
+
+    [Fact]
+    public void LargeProfileInTheFileIsReadExactly()
+    {
+        var noise = new byte[100_000];
+        new Random(1).NextBytes(noise);
+        byte[] profile = [.. IccProfile.CreateRgb("Large", RgbPrimaries.P3, Chromaticity.D65, IccProfile.SrgbCurve)!, .. noise];
+        byte[] start = StartWithProfile(profile);
+        Assert.Equal(profile, ReadHeader(start).EmbeddedProfile);
+        Assert.Equal(profile, ReadHeader(InContainer(start)).EmbeddedProfile);
+        Assert.Equal(profile, ReadHeader(InContainer(start, 40, 5000, 5001, 60_000)).EmbeddedProfile);
+        // Larger than any real one.
+        Assert.Null(ReadHeader(StartWithProfile([.. profile, .. new byte[16 << 20]])).EmbeddedProfile);
+    }
+
+    /// <summary>The header still tells the rest, and the image opens as one without a profile.</summary>
+    [Fact]
+    public void BrokenProfileInTheFileIsIgnored()
+    {
+        var random = new Random(1);
+        foreach (string text in StartsWithProfile)
+        {
+            byte[] start = Convert.FromBase64String(text);
+            byte[] profile = ReadHeader(start).EmbeddedProfile!;
+            for (int length = 2; length < start.Length; length++)
+                Assert.Null(ReadHeader(start[..length]).EmbeddedProfile);
+            Assert.Null(ReadHeader(InContainer(start[..^1], 20, 100)).EmbeddedProfile);
+
+            // Damaged data may still make up a profile, which only must not break anything.
+            for (int i = 0; i < 500; i++)
+            {
+                byte[] damaged = [.. start];
+                damaged[random.Next(2, damaged.Length)] ^= (byte)random.Next(1, 256);
+                ReadHeader(damaged);
+            }
+            Assert.Equal(profile, ReadHeader(start).EmbeddedProfile);
+        }
+    }
+
+    /// <summary>The codec converts lossy images to sRGB itself and gives the profile of grayscale ones.</summary>
+    [Fact]
+    public void ProfileOfALossyOrGrayscaleFileIsLeftToTheCodec()
+    {
+        byte[] profile = IccProfile.CreateRgb("Wide", RgbPrimaries.P3, Chromaticity.D65, IccProfile.SrgbCurve)!;
+        Assert.Equal(profile, ReadHeader(StartWithProfile(profile)).EmbeddedProfile);
+        Assert.Equal(new JpegXlHeader(), ReadHeader(StartWithProfile(profile, xyb: true)));
+        Assert.Equal(new JpegXlHeader { IsGray = true }, ReadHeader(StartWithProfile(profile, gray: true)));
+    }
+
+    [Theory]
+    [InlineData(P3, SrgbCurve)]
+    [InlineData(Bt2020, Bt709Curve)]
+    public void ProfileInTheFileGoesWithThePixels(uint primaries, uint transfer)
+    {
+        var reference = Reference();
+        byte[] profile = IccProfile.CreateRgb("Embedded", primaries == P3 ? RgbPrimaries.P3 : RgbPrimaries.Bt2020, Chromaticity.D65,
+            transfer == SrgbCurve ? IccProfile.SrgbCurve : IccProfile.Bt709Curve)!;
+        var header = ReadHeader(StartWithProfile(profile));
+        double[] stored = Store(reference, primaries, transfer);
+        Assert.Equal(profile, AssertGetsProfile(reference, stored, header));
+        Assert.False(JpegXlColors.IsLinearSrgb(RgbHalf, header));
+        // The same with transparency.
+        Assert.Equal(profile, Bytes(Assert.Single(ImageCodec.DecodeFrame(LikeCodec(stored, alpha: true), header).ColorContexts!)));
+    }
+
+    [Fact]
+    public void UnusableProfileInTheFileChangesNothing()
+    {
+        var frame = LikeCodec(Store(Reference(), P3, SrgbCurve));
+        var expected = ImageCodec.DecodeFrame(frame, new JpegXlHeader()).Image;
+        byte[] profile = IccProfile.CreateRgb("Broken", RgbPrimaries.P3, Chromaticity.D65, IccProfile.SrgbCurve)!;
+        byte[] cmyk = [.. profile];
+        "CMYK"u8.CopyTo(cmyk.AsSpan(16));
+        foreach (byte[] unusable in (byte[][])[[], profile[..100], new byte[1000], cmyk])
+        {
+            var (image, profiles) = ImageCodec.DecodeFrame(frame, new JpegXlHeader { EmbeddedProfile = unusable });
+            Assert.Null(TestImages.Difference(expected, image));
+            Assert.Null(profiles);
+        }
+
+        // Only the header is right: Windows can't apply such a profile, and the colors are shown as they are.
+        var broken = ImageCodec.DecodeFrame(frame, new JpegXlHeader { EmbeddedProfile = [.. profile[..128], .. new byte[200]] });
+        Assert.Null(TestImages.Difference(expected, broken.Image));
+        var source = new LoadedImage { Image = broken.Image, ColorContexts = broken.ColorContexts };
+        Assert.Null(TestImages.Difference(expected, ToImage(ImageCodec.ToBitmapSource(broken.Image, source))));
+        string path = Path.Combine(_root, "broken.png");
+        ImageCodec.Save(broken.Image, path, ImageFileFormat.Png, new SaveOptions { Source = source });
+        Assert.Null(TestImages.Difference(expected, ImageCodec.Load(path).Image));
     }
 
     /// <summary>What the codec gave for (20, 230, 20) and (200, 100, 50) in Display P3 on Windows 11 25H2.</summary>
@@ -333,7 +591,7 @@ public sealed class JpegXlColorsTests : IDisposable
         Assert.Null(TestImages.Difference(reference, JpegXlColors.ReadWithAlpha(bitmap, new JpegXlHeader { Transfer = SrgbCurve })));
     }
 
-    /// <summary>With a profile the file only mentions there is nothing to go by, so the values are taken for sRGB.</summary>
+    /// <summary>If the profile in the file is broken there is nothing to go by, so the values are taken for sRGB.</summary>
     [Theory]
     [InlineData(SrgbCurve)]
     [InlineData(Linear)]
