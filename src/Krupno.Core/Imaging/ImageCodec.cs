@@ -85,7 +85,7 @@ public static class ImageCodec
             return LoadGif(path);
 
         using var stream = File.OpenRead(path);
-        bool jpegXl = IsJpegXl(stream);
+        var jpegXl = JpegXlHeader.Read(stream);
         BitmapDecoder decoder;
         BitmapFrame frame;
         ImageBuffer image;
@@ -98,7 +98,10 @@ public static class ImageCodec
                 BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
                 BitmapCacheOption.OnLoad);
             frame = decoder.Frames[0];
-            (image, colorContexts) = DecodePixels(frame, TryGet(() => frame.ColorContexts));
+            colorContexts = TryGet(() => frame.ColorContexts);
+            (image, colorContexts) = HighDynamicRange.IsHdr(frame, colorContexts, jpegXl)
+                ? (HighDynamicRange.ToSdr(frame, jpegXl), null)
+                : DecodePixels(frame, colorContexts);
         }
         // WIC reports some broken files with other exceptions, for example ArgumentException "The image is missing a frame".
         catch (Exception ex) when (ex is NotSupportedException or FileFormatException or ArgumentException or COMException
@@ -111,7 +114,7 @@ public static class ImageCodec
         }
 
         var metadata = frame.Metadata as BitmapMetadata;
-        int orientation = ReadOrientation(metadata, jpegXl);
+        int orientation = ReadOrientation(metadata, jpegXl is not null);
         image = image.ApplyExifOrientation(orientation);
         // A quarter turn swaps the axes, and with them the horizontal and vertical resolution.
         bool swapAxes = orientation is >= 5 and <= 8;
@@ -277,6 +280,13 @@ public static class ImageCodec
 
     private static BitmapSource LoadThumbnailWic(string path, int height)
     {
+        var (orientation, colorContexts, format) = ReadFrameInfo(path);
+        if (HighDynamicRange.IsFloat(format) && LoadHdr(path) is { } hdr)
+        {
+            int width = Math.Max(1, (int)Math.Round((double)hdr.Width * height / hdr.Height));
+            return ToDisplayBitmap(Resampler.Resize(hdr, width, height).ApplyExifOrientation(orientation), null, convertInPlace: true);
+        }
+
         var bitmap = new BitmapImage();
         bitmap.BeginInit();
         bitmap.UriSource = new Uri(Path.GetFullPath(path));
@@ -288,7 +298,6 @@ public static class ImageCodec
         bitmap.EndInit();
 
         BitmapSource scaled = bitmap;
-        var (orientation, colorContexts, format) = ReadFrameInfo(path);
         // The WIC scaler (JPEG scales while decoding instead) turns CMYK into BGRA, which the CMYK profile no longer applies to,
         // so such a frame is converted to sRGB first. Gray levels convert from any pixel format, see DecodePixels.
         if (bitmap.Format != format && colorContexts is { Count: > 0 } && ColorSpace(colorContexts[0]) is not (null or "RGB " or "GRAY")
@@ -300,6 +309,22 @@ public static class ImageCodec
 
         var (image, profile) = DecodePixels(scaled, colorContexts);
         return ToDisplayBitmap(image.ApplyExifOrientation(orientation), profile, convertInPlace: true);
+    }
+
+    /// <summary>
+    /// The pixels of an HDR image as <see cref="Load"/> reads them, or null if it isn't HDR. A thumbnail is made from the whole
+    /// image: its brightest spots may tell that it is HDR, and scaling would average them out.
+    /// </summary>
+    private static ImageBuffer? LoadHdr(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var jpegXl = JpegXlHeader.Read(stream);
+        if (jpegXl is { IsHdr: false })
+            return null;
+
+        var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
+            BitmapCacheOption.OnLoad).Frames[0];
+        return HighDynamicRange.IsHdr(frame, TryGet(() => frame.ColorContexts), jpegXl) ? HighDynamicRange.ToSdr(frame, jpegXl) : null;
     }
 
     /// <summary>The image converted from <paramref name="profile"/> to sRGB and then scaled, without decoding it whole into memory.</summary>
