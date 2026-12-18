@@ -42,6 +42,7 @@ internal static class HighDynamicRange
         new("6fddc324-4e03-4bfe-b185-3d77768dc93b"), // 48bppRGBHalf
         new("6fddc324-4e03-4bfe-b185-3d77768dc919"), // 128bppRGBAFloat
         new("6fddc324-4e03-4bfe-b185-3d77768dc91b"), // 128bppRGBFloat
+        new("6fddc324-4e03-4bfe-b185-3d77768dc911"), // 32bppGrayFloat
         GrayHalf, PremultipliedHalf, PremultipliedFloat,
     ];
 
@@ -125,7 +126,7 @@ internal static class HighDynamicRange
     private static Action<Vector4[]>? JpegXlToScRgb(PixelFormat format, JpegXlHeader header)
     {
         bool hlg = header.Transfer == JpegXlHeader.TransferHlg;
-        bool signal = GetGuid(ref format) == GrayHalf;
+        bool signal = IsGray(format);
         float[]? table = (hlg, signal) switch
         {
             (true, true) => Hlg.Value,
@@ -164,7 +165,10 @@ internal static class HighDynamicRange
         };
     }
 
-    private static bool IsPremultiplied(PixelFormat format) => GetGuid(ref format) is var guid && (guid == PremultipliedHalf || guid == PremultipliedFloat);
+    /// <summary>In these formats the numbers from the JPEG XL codec are as stored in the file, not linear.</summary>
+    public static bool IsGray(PixelFormat format) => format == PixelFormats.Gray32Float || GetGuid(ref format) == GrayHalf;
+
+    public static bool IsPremultiplied(PixelFormat format) => GetGuid(ref format) is var guid && (guid == PremultipliedHalf || guid == PremultipliedFloat);
 
     private static float Luminance(Vector4 color) => 0.2126f * color.X + 0.7152f * color.Y + 0.0722f * color.Z;
 
@@ -188,7 +192,7 @@ internal static class HighDynamicRange
     /// Goes over the pixels as RGBA, a strip of rows at a time: whole, they would take four times the memory of the result.
     /// The action also gets the number of the strip's first pixel.
     /// </summary>
-    private static void ReadStrips(BitmapSource source, PixelFormat format, Action<Vector4[], int> action)
+    public static void ReadStrips(BitmapSource source, PixelFormat format, Action<Vector4[], int> action)
     {
         var converted = new FormatConvertedBitmap(source, format, null, 0);
         int width = source.PixelWidth, height = source.PixelHeight, pixelBytes = Marshal.SizeOf<Vector4>();
@@ -219,7 +223,7 @@ internal static class HighDynamicRange
         return table;
     }
 
-    private static double EncodeSrgb(double linear) =>
+    public static double EncodeSrgb(double linear) =>
         linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.Pow(linear, 1 / 2.4) - 0.055;
 
     /// <summary>The PQ curve of BT.2100, 1.0 being 10000 nits.</summary>
