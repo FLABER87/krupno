@@ -33,6 +33,9 @@
   <data name="Error_IntermediateTooLarge" xml:space="preserve">
     <value>Проміжний результат завеликий для обробки в пам'яті.</value>
   </data>
+  <data name="Error_NeedsJpegXlExtension" xml:space="preserve">
+    <value>Windows не може відкрити «{0}»: для формату JPEG XL потрібні Windows 11 24H2 або новіша версія та «JPEG XL Image Extension» з Microsoft Store.</value>
+  </data>
   <data name="Error_NeedsStoreExtension" xml:space="preserve">
     <value>Windows не може відкрити «{0}»: для формату {1} потрібне розширення з Microsoft Store.</value>
   </data>

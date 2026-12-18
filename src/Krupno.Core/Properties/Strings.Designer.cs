@@ -123,6 +123,15 @@ namespace Krupno.Core.Properties {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Windows cannot open "{0}": the JPEG XL format requires Windows 11 24H2 or later and the "JPEG XL Image Extension" from the Microsoft Store..
+        /// </summary>
+        internal static string Error_NeedsJpegXlExtension {
+            get {
+                return ResourceManager.GetString("Error_NeedsJpegXlExtension", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Windows cannot open "{0}": the {1} format requires an extension from the Microsoft Store..
         /// </summary>
         internal static string Error_NeedsStoreExtension {

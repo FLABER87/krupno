@@ -24,6 +24,7 @@
 #define RepoUrl "https://github.com/FLABER87/krupno"
 #define ModelsUrl RepoUrl + "/releases/download/models-v4"
 #define ImageVerb "Software\Classes\SystemFileAssociations\image\shell\Krupno"
+#define JpegXlVerb "Software\Classes\SystemFileAssociations\.jxl\shell\Krupno"
 #define FolderVerb "Software\Classes\Directory\shell\Krupno"
 
 ; A [Files] line for a model from the models-v4 release. When the app is updated, a model with the same SHA-256
@@ -164,14 +165,21 @@ Name: "{autodesktop}\Krupno"; Filename: "{app}\Krupno.exe"; Tasks: desktopicon
 ; the window already open (src/Krupno.App/Infrastructure/SingleInstance.cs), so a selection lands in one queue.
 ; "Document" is Explorer's default: the item is offered for a selection of up to 15 items, which keeps a large
 ; selection from starting hundreds of processes at once ("Player" would offer it for any number).
+; The item of images covers the types Windows knows as images. Windows 10 doesn't count .jxl among them, so it has an entry of
+; its own; where Windows does, Explorer still shows the item once, since both entries have the same name.
 ; If the checkbox is cleared on reinstall, the item is removed (deletekey with Tasks: not contextmenu).
 [Registry]
 Root: HKA; Subkey: "{#ImageVerb}"; Flags: deletekey; Tasks: not contextmenu
+Root: HKA; Subkey: "{#JpegXlVerb}"; Flags: deletekey; Tasks: not contextmenu
 Root: HKA; Subkey: "{#FolderVerb}"; Flags: deletekey; Tasks: not contextmenu
 Root: HKA; Subkey: "{#ImageVerb}"; ValueType: string; ValueData: "{cm:ContextMenu}"; Flags: uninsdeletekey; Tasks: contextmenu
 Root: HKA; Subkey: "{#ImageVerb}"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\Krupno.exe,0"; Tasks: contextmenu
 Root: HKA; Subkey: "{#ImageVerb}"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Document"; Tasks: contextmenu
 Root: HKA; Subkey: "{#ImageVerb}\command"; ValueType: string; ValueData: """{app}\Krupno.exe"" ""%1"""; Tasks: contextmenu
+Root: HKA; Subkey: "{#JpegXlVerb}"; ValueType: string; ValueData: "{cm:ContextMenu}"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKA; Subkey: "{#JpegXlVerb}"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\Krupno.exe,0"; Tasks: contextmenu
+Root: HKA; Subkey: "{#JpegXlVerb}"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Document"; Tasks: contextmenu
+Root: HKA; Subkey: "{#JpegXlVerb}\command"; ValueType: string; ValueData: """{app}\Krupno.exe"" ""%1"""; Tasks: contextmenu
 Root: HKA; Subkey: "{#FolderVerb}"; ValueType: string; ValueData: "{cm:ContextMenu}"; Flags: uninsdeletekey; Tasks: contextmenu
 Root: HKA; Subkey: "{#FolderVerb}"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\Krupno.exe,0"; Tasks: contextmenu
 Root: HKA; Subkey: "{#FolderVerb}"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Document"; Tasks: contextmenu

@@ -35,6 +35,9 @@
   <data name="Error_IntermediateTooLarge" xml:space="preserve">
     <value>The intermediate result is too large to process in memory.</value>
   </data>
+  <data name="Error_NeedsJpegXlExtension" xml:space="preserve">
+    <value>Windows cannot open "{0}": the JPEG XL format requires Windows 11 24H2 or later and the "JPEG XL Image Extension" from the Microsoft Store.</value>
+  </data>
   <data name="Error_NeedsStoreExtension" xml:space="preserve">
     <value>Windows cannot open "{0}": the {1} format requires an extension from the Microsoft Store.</value>
   </data>
