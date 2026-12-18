@@ -18,7 +18,7 @@
 - Runs on any DirectX 12 GPU (NVIDIA, AMD or Intel, integrated ones included) and falls back to the CPU. On Windows 11 24H2 and later it can also use the GPU and NPU vendors' accelerators, such as NVIDIA TensorRT-RTX and Intel OpenVINO.
 - The installer offers [models](#models) for photos (fast or with the most detail), for text and documents and for removing noise; other ONNX models work too.
 - Large images are processed in tiles that fit in video memory, without visible seams.
-- Keeps transparency, EXIF rotation and color profiles. Reads PNG, JPEG, TIFF, BMP, GIF, WebP and HEIC; writes PNG, JPEG, TIFF and BMP.
+- Keeps transparency, EXIF rotation and color profiles. Reads PNG, JPEG, TIFF, BMP, GIF and WebP, and with their extensions from the Microsoft Store also HEIC, AVIF and JPEG XL (Windows 11 24H2 or later); writes PNG, JPEG, TIFF and BMP.
 - Upscales animated GIF and WebP frame by frame into an animation of the same format, with the same timing.
 - Works offline: apart from an update check you can turn off, it sends nothing over the network. What it keeps on your computer, and for how long, is in the [privacy policy](PRIVACY.md).
 - The window speaks 16 languages.

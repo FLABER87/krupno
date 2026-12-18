@@ -33,6 +33,9 @@
   <data name="Error_IntermediateTooLarge" xml:space="preserve">
     <value>Hasil antara terlalu besar untuk diproses di memori.</value>
   </data>
+  <data name="Error_NeedsJpegXlExtension" xml:space="preserve">
+    <value>Windows tidak dapat membuka “{0}”: format JPEG XL memerlukan Windows 11 24H2 atau yang lebih baru dan “Ekstensi Gambar JPEG XL” dari Microsoft Store.</value>
+  </data>
   <data name="Error_NeedsStoreExtension" xml:space="preserve">
     <value>Windows tidak dapat membuka “{0}”: format {1} memerlukan ekstensi dari Microsoft Store.</value>
   </data>

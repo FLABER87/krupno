@@ -33,6 +33,9 @@
   <data name="Error_IntermediateTooLarge" xml:space="preserve">
     <value>Kết quả trung gian quá lớn để xử lý trong bộ nhớ.</value>
   </data>
+  <data name="Error_NeedsJpegXlExtension" xml:space="preserve">
+    <value>Windows không thể mở “{0}”: định dạng JPEG XL cần Windows 11 24H2 trở lên và “Phần mở rộng hình ảnh JPEG XL” từ Microsoft Store.</value>
+  </data>
   <data name="Error_NeedsStoreExtension" xml:space="preserve">
     <value>Windows không thể mở “{0}”: định dạng {1} cần tiện ích mở rộng từ Microsoft Store.</value>
   </data>

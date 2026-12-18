@@ -33,6 +33,9 @@
   <data name="Error_IntermediateTooLarge" xml:space="preserve">
     <value>中间结果太大，无法在内存中处理。</value>
   </data>
+  <data name="Error_NeedsJpegXlExtension" xml:space="preserve">
+    <value>Windows 无法打开“{0}”：JPEG XL 格式需要 Windows 11 24H2 或更高版本，并从 Microsoft Store 安装“JPEG XL 图像扩展”。</value>
+  </data>
   <data name="Error_NeedsStoreExtension" xml:space="preserve">
     <value>Windows 无法打开“{0}”：{1} 格式需要从 Microsoft Store 安装扩展。</value>
   </data>

@@ -49,13 +49,13 @@ public static class ImageCodec
     private static readonly byte[] ProbeColors = MakeProbeColors();
 
     /// <summary>
-    /// Extensions we try to open. HEIC/AVIF only work if the matching extensions from the Microsoft Store are installed; WebP
-    /// without its extension is read through libwebp.
+    /// Extensions we try to open. HEIC, AVIF and JPEG XL only work if the matching extensions from the Microsoft Store are
+    /// installed (the JPEG XL one needs Windows 11 24H2); WebP without its extension is read through libwebp.
     /// </summary>
     public static IReadOnlySet<string> InputExtensions { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         ".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".bmp", ".tif", ".tiff", ".gif",
-        ".webp", ".jxr", ".wdp", ".heic", ".heif", ".avif",
+        ".webp", ".jxr", ".wdp", ".heic", ".heif", ".avif", ".jxl",
     };
 
     public static bool IsSupportedInput(string path) => InputExtensions.Contains(Path.GetExtension(path));
@@ -85,6 +85,7 @@ public static class ImageCodec
             return LoadGif(path);
 
         using var stream = File.OpenRead(path);
+        bool jpegXl = IsJpegXl(stream);
         BitmapDecoder decoder;
         BitmapFrame frame;
         ImageBuffer image;
@@ -110,7 +111,7 @@ public static class ImageCodec
         }
 
         var metadata = frame.Metadata as BitmapMetadata;
-        int orientation = ReadOrientation(metadata);
+        int orientation = ReadOrientation(metadata, jpegXl);
         image = image.ApplyExifOrientation(orientation);
         // A quarter turn swaps the axes, and with them the horizontal and vertical resolution.
         bool swapAxes = orientation is >= 5 and <= 8;
@@ -319,9 +320,14 @@ public static class ImageCodec
     {
         string name = Path.GetFileName(path);
         string extension = Path.GetExtension(path).ToLowerInvariant();
-        return extension is ".webp" or ".heic" or ".heif" or ".avif" or ".jxr" or ".wdp"
-            ? string.Format(Strings.Error_NeedsStoreExtension, name, extension.TrimStart('.').ToUpperInvariant())
-            : string.Format(Strings.Error_CannotOpen, name);
+        return extension switch
+        {
+            // The Store doesn't offer this one to an older Windows, so the message says which version it takes.
+            ".jxl" => string.Format(Strings.Error_NeedsJpegXlExtension, name),
+            ".webp" or ".heic" or ".heif" or ".avif" or ".jxr" or ".wdp" =>
+                string.Format(Strings.Error_NeedsStoreExtension, name, extension.TrimStart('.').ToUpperInvariant()),
+            _ => string.Format(Strings.Error_CannotOpen, name),
+        };
     }
 
     /// <summary>The EXIF orientation, the embedded color profiles and the stored pixel format, read without decoding the pixels.</summary>
@@ -330,9 +336,10 @@ public static class ImageCodec
         try
         {
             using var stream = File.OpenRead(path);
+            bool jpegXl = IsJpegXl(stream);
             var frame = BitmapFrame.Create(stream, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.PreservePixelFormat,
                 BitmapCacheOption.None);
-            return (ReadOrientation(frame.Metadata as BitmapMetadata), TryGet(() => frame.ColorContexts), frame.Format);
+            return (ReadOrientation(frame.Metadata as BitmapMetadata, jpegXl), TryGet(() => frame.ColorContexts), frame.Format);
         }
         catch (Exception)
         {
@@ -498,8 +505,26 @@ public static class ImageCodec
         encoder.Save(stream);
     }
 
-    private static int ReadOrientation(BitmapMetadata? metadata) =>
-        TryGet(() => metadata?.GetQuery("System.Photo.Orientation")) is ushort value ? value : 1;
+    /// <summary>
+    /// The EXIF orientation still to be applied to the pixels. A JPEG XL keeps its orientation in the image data, and the decoder
+    /// has applied it already. The EXIF of such a file often repeats it (a JPEG repacked by cjxl does) and has to be ignored, as
+    /// the format's specification says, or the photo would be turned twice.
+    /// </summary>
+    internal static int ReadOrientation(BitmapMetadata? metadata, bool jpegXl) =>
+        !jpegXl && TryGet(() => metadata?.GetQuery("System.Photo.Orientation")) is ushort value ? value : 1;
+
+    /// <summary>
+    /// Whether the file is a JPEG XL, by its content, like WIC picks the decoder: a bare codestream or a container. Leaves the
+    /// stream at its start.
+    /// </summary>
+    internal static bool IsJpegXl(Stream stream)
+    {
+        Span<byte> buffer = stackalloc byte[12];
+        ReadOnlySpan<byte> start = buffer[..stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false)];
+        stream.Position = 0;
+        return start.StartsWith((ReadOnlySpan<byte>)[0xFF, 0x0A])
+               || start.SequenceEqual((ReadOnlySpan<byte>)[0, 0, 0, 12, (byte)'J', (byte)'X', (byte)'L', (byte)' ', 0x0D, 0x0A, 0x87, 0x0A]);
+    }
 
     private static BitmapMetadata? CloneMetadata(BitmapMetadata? metadata)
     {
