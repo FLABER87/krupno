@@ -12,9 +12,10 @@
     <PackageVersion Include="Imazen.WebP.NativeRuntime.win-x64" Version="1.6.1" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Unit tests only (tests/Krupno.Core.Tests). -->
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
-    <PackageVersion Include="xunit.v3" Version="3.2.2" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <!-- Unit tests only (tests/Krupno.Core.Tests). The mtp-off variant of xUnit keeps `dotnet test` on VSTest: the plain
+         xunit.v3 4 brings Microsoft Testing Platform, which the .NET 10 SDK runs only with a setting in global.json. -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="xunit.v3.mtp-off" Version="4.0.4" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
   </ItemGroup>
 </Project>
